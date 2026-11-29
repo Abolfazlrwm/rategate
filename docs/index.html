@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qOhFsq0QMV2REqNwk5hGH5bZE9SkX6gt6yeyKdYPv+U=' 'sha256-R7L3OyTD5/wHcIhAAKQfUaOCx/1ZNh3GOuj7vcIdZfs='; style-src 'sha256-+N61Gv53E3QFo7GEkt7pHHjuedjAV8G9N9XxpxLC6ig='; font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qOhFsq0QMV2REqNwk5hGH5bZE9SkX6gt6yeyKdYPv+U=' 'sha256-R7L3OyTD5/wHcIhAAKQfUaOCx/1ZNh3GOuj7vcIdZfs='; style-src 'sha256-ooh0EFRvJwjc9I5Df6EvxkEWogPS5cIXjC3IFzdfW/k='; font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>RateGate: distributed rate limiting for Go - token bucket, sliding window, adaptive</title>
 <meta name="description" content="RateGate is a Go rate-limiting service and library with token bucket, sliding window and adaptive (AIMD) limits, in-memory or Redis-backed, served over gRPC and REST. Try the live playground: every decision is computed by a faithful port of the Go algorithms, in your browser.">
 <link rel="canonical" href="https://abolfazlrwm.github.io/rategate/">
@@ -598,9 +598,9 @@ button {
 .snippet {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-top: 18px;
-  padding: 10px 10px 10px 14px;
+  padding: 12px 12px 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: rgba(7, 11, 22, 0.6);
@@ -610,11 +610,11 @@ button {
 .snippet code {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .snippet .btn {
@@ -708,7 +708,16 @@ button {
 
 .gate-foot .cta-hint {
   margin-left: auto;
-  color: var(--dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  background: rgba(34, 211, 238, 0.08);
+  color: #67e8f9;
+  font: 600 12px/1 var(--mono);
+  white-space: nowrap;
 }
 
 .gate-counts {
