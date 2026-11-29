@@ -18,6 +18,13 @@
   <a href="https://github.com/Abolfazlrwm/rategate/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/Abolfazlrwm/rategate?logo=github"></a>
   <a href="https://github.com/Abolfazlrwm/rategate/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/Abolfazlrwm/rategate?style=social"></a>
   <a href="https://abolfazlrwm.github.io/rategate/"><img alt="Live Demo" src="https://img.shields.io/badge/%E2%96%B6-live_demo-22d3ee?logo=githubpages&logoColor=white"></a>
+  <br/>
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/Abolfazlrwm/rategate/total?logo=github&label=downloads&color=22d3ee">
+  <img alt="Code size" src="https://img.shields.io/github/languages/code-size/Abolfazlrwm/rategate?logo=github&color=blue">
+  <img alt="Last commit" src="https://img.shields.io/github/last-commit/Abolfazlrwm/rategate?logo=github&label=last%20commit">
+  <img alt="Contributors" src="https://img.shields.io/github/contributors/Abolfazlrwm/rategate?logo=github&color=22d3ee">
+  <a href="https://github.com/Abolfazlrwm/rategate/issues"><img alt="Issues" src="https://img.shields.io/github/issues/Abolfazlrwm/rategate?logo=github"></a>
+  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-22d3ee?logo=github">
 </p>
 
 <p align="center">
@@ -40,6 +47,15 @@
 > **Headline:** 120k+ RPS on a single laptop with p99 < 5 ms (in-memory token
 > bucket). See [docs/benchmarks.md](docs/benchmarks.md) for methodology and
 > the full table.
+
+## Contents
+
+- [Why this matters](#why-this-matters) · [How it compares](#how-it-compares) · [Highlights](#highlights)
+- [Architecture at a glance](#architecture-at-a-glance) · [Benchmark snapshot](#benchmark-snapshot)
+- [Quickstart](#quickstart) (Docker · binary · Redis Compose) · [Use as a Gin middleware](#use-as-a-gin-middleware)
+- [Feature matrix](#feature-matrix) · [Repository layout](#repository-layout) · [Development](#development)
+- [Non-negotiable standards](#non-negotiable-standards) · [Release strategy](#release-strategy) · [Docker image](#docker-image)
+- [Documentation](#documentation) · [Contributing](#contributing) · [Built with](#built-with) · [License](#license)
 
 ## Why this matters
 
