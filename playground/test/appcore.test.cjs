@@ -1,6 +1,6 @@
 "use strict";
 // Unit tests for the playground's DOM-free logic (src/appcore.js).
-// Run: node --test test/appcore.test.cjs
+// Run: node --test test/*.cjs
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
