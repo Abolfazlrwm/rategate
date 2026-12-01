@@ -3,7 +3,7 @@
  * Replays the Go unit tests in internal/algorithms/*_test.go against the
  * JavaScript ports, then adds randomized invariant checks.
  *
- *   node --test test/
+ *   node --test test/*.cjs
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
