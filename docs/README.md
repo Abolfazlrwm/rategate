@@ -7,8 +7,10 @@ experience, open the [live playground](https://abolfazlrwm.github.io/rategate/)
 ## Start here
 
 - [Architecture](architecture.md) — components, request flow, store contract, observability.
+- [Configuration](CONFIGURATION.md) — every config key, env-var mapping, algorithms, auth.
 - [Benchmarks](benchmarks.md) — methodology, the full result table, and how to reproduce.
 - [API reference](api-reference.md) — REST and gRPC endpoints, request/response shapes, auth.
+- [FAQ](FAQ.md) — backend choice, gRPC vs REST, algorithms, scaling, fail-open.
 - [`config.example.yaml`](../config.example.yaml) — every config key with comments.
 
 ## Algorithms &amp; design (ADRs)
@@ -20,7 +22,8 @@ experience, open the [live playground](https://abolfazlrwm.github.io/rategate/)
 
 ## Running it
 
-- [Docker &amp; Kubernetes](../deployments/) — distroless multi-arch image, compose, k8s manifests.
+- [Deployment](DEPLOYMENT.md) — Docker, compose, Kubernetes, binaries, hardening checklist.
+- [Docker &amp; Kubernetes manifests](../deployments/) — distroless multi-arch image, compose, k8s.
 - [Examples](../examples/) — Gin middleware, standalone embedded server, client SDK.
 - [`Makefile`](../Makefile) — `make check`, `make bench`, `make test-cover`, `make proto`.
 
