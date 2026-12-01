@@ -6,7 +6,7 @@ metadata:
   labels:
     app: rategate
     app.kubernetes.io/name: rategate
-    app.kubernetes.io/version: "v0.1.0"
+    app.kubernetes.io/version: "v0.2.2"
 spec:
   replicas: 3
   selector:
@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: rategate
-          image: ghcr.io/abolfazlrwm/rategate:v0.1.0
+          image: ghcr.io/abolfazlrwm/rategate:v0.2.2
           imagePullPolicy: IfNotPresent
           args:
             - --store=redis
