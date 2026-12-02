@@ -130,7 +130,10 @@ On every push to `main`, the
 rebuilds `docs/index.html` and publishes it to GitHub Pages. The page has no
 backend, no signup, and no external runtime requests — it runs a faithful port
 of the server's token-bucket, sliding-window, and adaptive algorithms entirely
-in the browser.
+in the browser. The same page is also mirrored on Vercel's edge CDN at
+<https://rategate-zeta.vercel.app/>; the GitHub Pages URL is canonical
+(auto-redeploys on every push to `main`), while the Vercel mirror is a snapshot
+of the current release.
 
 ## Production hardening checklist
 
