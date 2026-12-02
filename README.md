@@ -18,6 +18,7 @@
   <a href="https://github.com/Abolfazlrwm/rategate/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/Abolfazlrwm/rategate?logo=github"></a>
   <a href="https://github.com/Abolfazlrwm/rategate/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/Abolfazlrwm/rategate?style=social"></a>
   <a href="https://abolfazlrwm.github.io/rategate/"><img alt="Live Demo" src="https://img.shields.io/badge/%E2%96%B6-live_demo-22d3ee?logo=githubpages&logoColor=white"></a>
+  <a href="https://rategate-zeta.vercel.app/"><img alt="Vercel Mirror" src="https://img.shields.io/badge/%E2%96%B6-vercel_mirror-000?logo=vercel&logoColor=white"></a>
   <br/>
   <img alt="Downloads" src="https://img.shields.io/github/downloads/Abolfazlrwm/rategate/total?logo=github&label=downloads&color=22d3ee">
   <img alt="Code size" src="https://img.shields.io/github/languages/code-size/Abolfazlrwm/rategate?logo=github&color=blue">
@@ -34,6 +35,7 @@
 ---
 
 > ▶ **Try it live:** the [in-browser playground](https://abolfazlrwm.github.io/rategate/)
+> (also mirrored on [Vercel](https://rategate-zeta.vercel.app/))
 > runs a *faithful port* of the server's token-bucket, sliding-window, and
 > adaptive algorithms in your browser — tune a policy, fire bursts, and watch
 > each request admitted or denied in real time. No backend, no signup.

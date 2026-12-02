@@ -15,6 +15,7 @@
   <img alt="License" src="https://img.shields.io/github/license/Abolfazlrwm/rategate?color=blue">
   <img alt="Go Version" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white">
   <a href="https://abolfazlrwm.github.io/rategate/"><img alt="Live Demo" src="https://img.shields.io/badge/%E2%96%B6-live_demo-22d3ee?logo=githubpages&logoColor=white"></a>
+  <a href="https://rategate-zeta.vercel.app/"><img alt="Vercel Mirror" src="https://img.shields.io/badge/%E2%96%B6-vercel_mirror-000?logo=vercel&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -23,7 +24,7 @@
 
 ---
 
-> ▶ **زنده امتحان کن:** [پلیگراند مرورگری](https://abolfazlrwm.github.io/rategate/)
+> ▶ **زنده امتحان کن:** [پلیگراند مرورگری](https://abolfazlrwm.github.io/rategate/) (آینه‌ی [Vercel](https://rategate-zeta.vercel.app/))
 > یک **پورت وفادار** از الگوریتمهای سطل توکن، پنجرۀ لغزان و تطبیقیِ سرور را
 > داخل مرورگرت اجرا میکند — یک سیاست را تنظیم کن، بارانی از درخواست بفرست
 > و ببین هر درخواست لحظهای پذیرفته میشود یا رد. بدون بکاند، بدون ثبتنام.
