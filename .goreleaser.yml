@@ -52,6 +52,11 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+# Software Bill of Materials (SPDX JSON) per archive, via syft.
+# syft is installed in the release workflow (anchore/sbom-action/download-syft).
+sboms:
+  - artifacts: archive
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
