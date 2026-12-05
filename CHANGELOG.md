@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clarify that an empty `server.api_key` disables check authentication and
   that an unset `server.admin_api_key` falls back to the check key; operators
   are instructed to configure distinct secrets before exposing the service.
+- Update the supported-version table to match the shipped `0.2.2` release line; the previous `0.1.0` entry is no longer described as the latest tagged release.
 
 ### Planned (Phase 3)
 - Per-tenant quotas with serial enforcement (multi-tenancy).
