@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Clarify that an empty `server.api_key` disables check authentication and
+  that an unset `server.admin_api_key` falls back to the check key; operators
+  are instructed to configure distinct secrets before exposing the service.
+
 ### Planned (Phase 3)
 - Per-tenant quotas with serial enforcement (multi-tenancy).
 - gRPC streaming for live rate-limit decision observation.
