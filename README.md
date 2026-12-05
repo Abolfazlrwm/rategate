@@ -187,6 +187,13 @@ curl -s -X POST localhost:8080/v1/check \
 A sample config file with named policies lives at
 [`config.example.yaml`](config.example.yaml).
 
+**Before exposing the server:** set both `server.api_key` and
+`server.admin_api_key` to distinct, strong secrets. An empty `api_key`
+disables authentication on check requests; an empty `admin_api_key`
+falls back to `api_key`. The `/metrics`, `/healthz` and `/readyz`
+endpoints are intentionally unauthenticated, so restrict metrics at the
+network layer to your Prometheus scraper.
+
 ## Use as a Gin middleware
 
 ```go
