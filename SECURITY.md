@@ -30,15 +30,16 @@ Please include:
 
 ## Supported Versions
 
-The current development line on `main` and the most recent tagged release
-receive security fixes. Older lines require an upgrade. Pin to a specific
-patch version in production and watch [releases](https://github.com/Abolfazlrwm/rategate/releases)
-and [security advisories](https://github.com/Abolfazlrwm/rategate/security/advisories).
+The current `0.2.x` release line (including `main`) receives security
+fixes. The previous `0.1.x` line and older versions are unsupported.
+Pin to a specific patch version in production and watch
+[releases](https://github.com/Abolfazlrwm/rategate/releases) and
+[security advisories](https://github.com/Abolfazlrwm/rategate/security/advisories).
 
 | Version | Supported | Notes |
 | ------- | :-------: | ---- |
-| `0.2.x` (`main` + upcoming tag) | ✅ | current development line |
-| `0.1.0` | ✅ | last tagged release; fixes backported when feasible |
+| `0.2.x` | ✅ | current release and development line |
+| `0.1.x` | ❌ | upgrade required |
 | `< 0.1.0` | ❌ | upgrade required |
 
 ## Scope
