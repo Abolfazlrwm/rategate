@@ -59,8 +59,12 @@ Out of scope (report to the upstream project instead):
 
 ## Hardening Notes for Operators
 
-- **Set `server.admin_api_key`** to a distinct, strong value so that check
-  clients cannot create or delete policies.
+- **Set both API credentials before exposing the service.** Configure
+  `server.api_key` to a strong random value; an empty value disables
+  authentication on REST `/v1/check` and gRPC `CheckRateLimit`. Set
+  `server.admin_api_key` to a separate strong value for policy CRUD.
+  If the admin key is empty it falls back to `api_key`, so the two roles
+  are only separated when both are explicitly configured.
 - **Leave `store.fail_open` at `false`** (the default) unless you have
   explicitly accepted the availability-over-safety tradeoff. Fail-open admits
   traffic when the store is unreachable, which means an unbounded burst during
