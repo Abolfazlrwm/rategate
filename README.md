@@ -65,9 +65,10 @@ Every public API needs rate limiting. Most teams bolt on a Redis `INCR` hack
 that races under concurrency, or pay a SaaS tax. RateGate is the boring,
 correct, fast option you can run yourself:
 
-- **Correct by construction.** Both algorithms run atomically — in-memory via
-  sharded mutexes, in Redis via single `EVAL` Lua scripts. No read-then-write
-  races, ever. (See [ADR-0002](docs/adr/0002-redis-lua-scripts.md).)
+- **Atomic under concurrency.** Token-bucket and sliding-window checks are
+  atomic in memory (sharded mutexes) and in Redis (single `EVAL` Lua scripts).
+  The adaptive AIMD algorithm is currently supported by the in-memory store
+  only. (See [ADR-0002](docs/adr/0002-redis-lua-scripts.md).)
 - **Fast enough to be invisible.** The token-bucket hot path is ~40 ns/op
   with zero allocations. The full REST path sustains well above 120k RPS on a
   laptop. Benchmarks run in CI on every PR with a `benchstat` diff.
