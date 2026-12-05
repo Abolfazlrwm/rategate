@@ -228,8 +228,8 @@ server, and the client SDK in action.
 
 ## Feature matrix
 
-| | v0.1.0 | v0.2.0 (Phase 2) | v0.2.1 (Phase 3 hardening) |
-| --- | --- | --- | --- |
+| | v0.1.0 | v0.2.0 (Phase 2) | v0.2.1 (Phase 3 hardening) | v0.2.2 (correctness) |
+| --- | --- | --- | --- | --- |
 | Algorithms | token bucket, sliding window (exact + approximate) | adaptive (AIMD, demand-aware) | — |
 | Stores | in-memory (sharded mutex), Redis (atomic Lua) | Redis Cluster (single-key Lua reuse) | — |
 | Transports | gRPC, REST (Gin) | admin REST + gRPC (policy CRUD) | gRPC reflection, keepalive enforcement |
@@ -240,6 +240,7 @@ server, and the client SDK in action.
 | Resilience | — | — | configurable fail-open / fail-closed on store errors |
 | Deployment | Docker (distroless, non-root), K8s manifests | — | multi-arch GHCR image, `--version` flag |
 | Policy config | YAML + env | runtime admin REST + gRPC API | — |
+| Correctness & SDK | — | — | — | active-key eviction fixed; HTTP 429 responses retain retry metadata |
 
 > **Planned for v0.3.0:** per-tenant quotas, gRPC streaming of live decisions,
 > congestion-response adaptive limiting, Echo/Fiber middleware, a Python SDK,
@@ -303,11 +304,12 @@ These are enforced in CI and a PR cannot merge without them. See
 | --- | --- |
 | **v0.1.0** | token bucket + sliding window + in-memory/Redis + gRPC/REST + SDK + middleware *(released 2025-11-12)* |
 | **v0.2.0** | Redis Cluster backend + adaptive (AIMD) limiter + admin REST + gRPC API + Go 1.26 |
-| **v0.2.1** | production hardening — fail-open, admin API key, gRPC auth/reflection/keepalive, admin metrics *(current `main`)* |
+| **v0.2.1** | production hardening — fail-open, admin API key, gRPC auth/reflection/keepalive, admin metrics |
+| **v0.2.2** | correctness hardening — janitor preserves active limiter state; HTTP SDK retains 429 backoff metadata *(current `main`)* |
 | v0.3.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
 | v1.0.0 | production-ready with SLAs |
 
-> **Note:** `main` now contains the full v0.1.0 + v0.2.0 + v0.2.1 hardening
+> **Note:** `main` now contains the full v0.1.0 + v0.2.0 + v0.2.1 + v0.2.2 hardening
 > surface. Version tags track which features are *blessed as stable* at each
 > release; until a tag is cut, the default branch is the source of truth.
 

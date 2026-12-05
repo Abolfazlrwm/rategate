@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `make lint` now installs golangci-lint v2.15.0, matching the v2 configuration and CI gate.
+
 ### Security
 
 - Clarify that an empty `server.api_key` disables check authentication and
