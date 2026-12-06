@@ -89,6 +89,18 @@ policies:
     limit: 200             # steady-state floor
     window: 10s            # AIMD sampling window
 
+# Where the runtime policy set lives (see docs/CONFIGURATION.md):
+#   local - this file is the source of truth; admin API changes affect only
+#           the instance that receives them. Right for a single instance or
+#           GitOps-managed policies.
+#   redis - policies live in the store's Redis and every instance serves the
+#           same set; manage them through the admin API. The policies above
+#           only seed an empty store. Requires store.backend redis or
+#           redis-cluster.
+policy_store:
+  backend: local
+  resync_interval: 30s     # redis only: re-read even without a notification
+
 # Runtime policy management: policies can also be created, updated,
 # and deleted at runtime via the REST admin API without restarting:
 #   POST   /v1/admin/policies

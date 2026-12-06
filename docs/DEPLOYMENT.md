@@ -81,6 +81,10 @@ is written to `/etc/rategate/rategate.yaml`, so any key from
   (5s) so endpoints are removed, then finish in-flight requests within
   `shutdown_timeout` (15s). `terminationGracePeriodSeconds` (30) must exceed
   their sum.
+- To manage policies through the admin API instead of the ConfigMap, set
+  `config.policy_store.backend=redis`: every pod then serves the same set,
+  and the ConfigMap's `policies` only seed an empty store. CI creates a
+  policy through the Service and checks that each pod serves it.
 - Credentials come from a Secret the chart creates, or from
   `auth.existingSecret` (keys `api-key`, `admin-api-key`, `redis-password`).
 - Optional: `autoscaling.enabled` (HPA on CPU) and `serviceMonitor.enabled`

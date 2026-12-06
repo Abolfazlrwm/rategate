@@ -60,6 +60,8 @@ replace `.` with `_`, then prefix with `RATEGATE_`.
 | `server.shutdown_delay` | `RATEGATE_SERVER_SHUTDOWN_DELAY` |
 | `server.shutdown_timeout` | `RATEGATE_SERVER_SHUTDOWN_TIMEOUT` |
 | `server.config_poll_interval` | `RATEGATE_SERVER_CONFIG_POLL_INTERVAL` |
+| `policy_store.backend` | `RATEGATE_POLICY_STORE_BACKEND` |
+| `policy_store.resync_interval` | `RATEGATE_POLICY_STORE_RESYNC_INTERVAL` |
 | `log.level` | `RATEGATE_LOG_LEVEL` |
 | `log.format` | `RATEGATE_LOG_FORMAT` |
 
@@ -232,6 +234,37 @@ Runtime changes take effect immediately without a restart, but are **not**
 written back to the config file. To make a runtime change permanent, mirror it
 in `rategate.yaml` and reload.
 
+## Where policies live: `policy_store`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `policy_store.backend` | `local` | `local` or `redis` (see below) |
+| `policy_store.resync_interval` | `30s` | `redis` only: how often each instance re-reads the store even without a change notification |
+
+**`local`** — each instance holds its own copy. The config file is the source
+of truth and is re-applied on reload. Admin API changes affect only the
+instance that receives the request, which is fine for a single instance and
+wrong for several behind a load balancer: use the file (GitOps) or switch to
+`redis`.
+
+**`redis`** — policies live in a hash in the same Redis or Redis Cluster as
+the limiter state (`{prefix}:policies`). Every admin API change is written
+there atomically and announced on `{prefix}:policies:changed`; each instance
+re-reads the hash when notified and every `resync_interval`, so a missed
+notification only delays convergence. Consequences:
+
+- The policies in the config file **seed an empty store once** (the first
+  instance to start wins). After that the store is authoritative: restarts
+  and file reloads do not overwrite admin API changes.
+- `GET /v1/admin/policies` on any instance reflects a change within
+  milliseconds of the notification.
+- A stored policy this instance cannot run (malformed, or `adaptive` on Redis)
+  is skipped and logged; the rest still load.
+- If Redis is unreachable at startup, the instance serves the file's policies
+  until the first successful sync. Admin writes fail with 503.
+- `rategate_policy_syncs_total{result="success"|"partial"|"error"}` counts
+  refreshes; `partial` means some stored entries were skipped.
+
 ## Reloading policies without a restart
 
 Policies in the config file can be changed while the server runs:
@@ -244,7 +277,8 @@ Policies in the config file can be changed while the server runs:
 A reload validates the whole new policy set and swaps it in atomically; if the
 file is invalid the running policies are kept and the error is logged.
 Policies created or changed through the admin API are replaced by the file's
-— the file is the source of truth. Only `policies` is hot-reloadable; changes
+— the file is the source of truth. (With `policy_store.backend: redis` a
+reload does not touch policies; the shared store is authoritative.) Only `policies` is hot-reloadable; changes
 to other sections are logged as needing a restart. Outcomes are counted in
 `rategate_config_reloads_total{result="success"|"unchanged"|"error"}`.
 
