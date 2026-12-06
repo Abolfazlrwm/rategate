@@ -187,6 +187,58 @@ func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 	return algo, policy, nil
 }
 
+// ErrNotSupported is wrapped by errors for operations the configured store
+// cannot perform. Transports map it to HTTP 501 / codes.Unimplemented.
+var ErrNotSupported = errors.New("not supported")
+
+// ResetKey discards the limiter state of key under algo (or under every
+// algorithm the store implements when algo is empty) and reports whether any
+// state existed. The next check for the key starts fresh. Errors wrap
+// ErrInvalidArgument, ErrNotSupported or ErrStoreFailure.
+func (s *Server) ResetKey(ctx context.Context, key, algo string) (bool, error) {
+	if key == "" {
+		return false, invalidArgument("key is required")
+	}
+	if maxLen := s.cfg.Server.EffectiveMaxKeyLength(); len(key) > maxLen {
+		return false, invalidArgument("key exceeds the maximum length of %d bytes", maxLen)
+	}
+	resetter, ok := s.store.(store.KeyResetter)
+	if !ok {
+		return false, fmt.Errorf("%w: the %s store cannot reset keys", ErrNotSupported, s.store.Name())
+	}
+	sup, _ := s.store.(store.AlgorithmSupporter)
+	supported := func(a string) bool { return sup == nil || sup.Supports(a) }
+
+	var targets []string
+	switch {
+	case algo == "":
+		for _, a := range []string{algorithms.AlgorithmTokenBucket, algorithms.AlgorithmSlidingWindow, algorithms.AlgorithmAdaptive} {
+			if supported(a) {
+				targets = append(targets, a)
+			}
+		}
+	case !algorithms.IsKnown(algo):
+		return false, invalidArgument("unknown algorithm %q", algo)
+	case !supported(algo):
+		return false, invalidArgument("algorithm %q is not supported by the %s store", algo, s.store.Name())
+	default:
+		targets = []string{algo}
+	}
+
+	existed := false
+	for _, a := range targets {
+		removed, err := resetter.ResetKey(ctx, a, key)
+		if err != nil {
+			s.logger.Error("admin key reset failed", "store", s.store.Name(), "algorithm", a, "error", err)
+			return existed, fmt.Errorf("%w: %w", ErrStoreFailure, err)
+		}
+		existed = existed || removed
+	}
+	// Admin actions are audit-logged, including the key they touched.
+	s.logger.Info("admin key reset", "key", key, "algorithms", targets, "existed", existed)
+	return existed, nil
+}
+
 // check resolves the policy for a request and delegates to the store.
 //
 // If req.PolicyName is non-empty, the named policy is looked up; otherwise

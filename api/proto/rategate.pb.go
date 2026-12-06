@@ -714,6 +714,106 @@ func (*DeletePolicyResponse) Descriptor() ([]byte, []int) {
 	return file_rategate_proto_rawDescGZIP(), []int{11}
 }
 
+type ResetKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // required; the same key clients send to CheckRateLimit
+	// algorithm whose state to reset. Empty resets the key under every
+	// algorithm the store backend implements.
+	Algorithm     string `protobuf:"bytes,2,opt,name=algorithm,proto3" json:"algorithm,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetKeyRequest) Reset() {
+	*x = ResetKeyRequest{}
+	mi := &file_rategate_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetKeyRequest) ProtoMessage() {}
+
+func (x *ResetKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rategate_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetKeyRequest.ProtoReflect.Descriptor instead.
+func (*ResetKeyRequest) Descriptor() ([]byte, []int) {
+	return file_rategate_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ResetKeyRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ResetKeyRequest) GetAlgorithm() string {
+	if x != nil {
+		return x.Algorithm
+	}
+	return ""
+}
+
+type ResetKeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// existed is true when state existed for the key and was removed; false
+	// when there was nothing to reset (the call is idempotent).
+	Existed       bool `protobuf:"varint,1,opt,name=existed,proto3" json:"existed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetKeyResponse) Reset() {
+	*x = ResetKeyResponse{}
+	mi := &file_rategate_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetKeyResponse) ProtoMessage() {}
+
+func (x *ResetKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rategate_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetKeyResponse.ProtoReflect.Descriptor instead.
+func (*ResetKeyResponse) Descriptor() ([]byte, []int) {
+	return file_rategate_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ResetKeyResponse) GetExisted() bool {
+	if x != nil {
+		return x.Existed
+	}
+	return false
+}
+
 var File_rategate_proto protoreflect.FileDescriptor
 
 const file_rategate_proto_rawDesc = "" +
@@ -760,16 +860,22 @@ const file_rategate_proto_rawDesc = "" +
 	"\x06policy\x18\x02 \x01(\v2\x13.rategate.v1.PolicyR\x06policy\")\n" +
 	"\x13DeletePolicyRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x16\n" +
-	"\x14DeletePolicyResponse2\xbe\x01\n" +
+	"\x14DeletePolicyResponse\"A\n" +
+	"\x0fResetKeyRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
+	"\talgorithm\x18\x02 \x01(\tR\talgorithm\",\n" +
+	"\x10ResetKeyResponse\x12\x18\n" +
+	"\aexisted\x18\x01 \x01(\bR\aexisted2\xbe\x01\n" +
 	"\x0fRateGateService\x12Y\n" +
 	"\x0eCheckRateLimit\x12\".rategate.v1.CheckRateLimitRequest\x1a#.rategate.v1.CheckRateLimitResponse\x12P\n" +
-	"\vHealthCheck\x12\x1f.rategate.v1.HealthCheckRequest\x1a .rategate.v1.HealthCheckResponse2\x87\x03\n" +
+	"\vHealthCheck\x12\x1f.rategate.v1.HealthCheckRequest\x1a .rategate.v1.HealthCheckResponse2\xd0\x03\n" +
 	"\fAdminService\x12S\n" +
 	"\fListPolicies\x12 .rategate.v1.ListPoliciesRequest\x1a!.rategate.v1.ListPoliciesResponse\x12E\n" +
 	"\fCreatePolicy\x12 .rategate.v1.CreatePolicyRequest\x1a\x13.rategate.v1.Policy\x12?\n" +
 	"\tGetPolicy\x12\x1d.rategate.v1.GetPolicyRequest\x1a\x13.rategate.v1.Policy\x12E\n" +
 	"\fUpdatePolicy\x12 .rategate.v1.UpdatePolicyRequest\x1a\x13.rategate.v1.Policy\x12S\n" +
-	"\fDeletePolicy\x12 .rategate.v1.DeletePolicyRequest\x1a!.rategate.v1.DeletePolicyResponseB6Z4github.com/Abolfazlrwm/rategate/api/proto;rategatepbb\x06proto3"
+	"\fDeletePolicy\x12 .rategate.v1.DeletePolicyRequest\x1a!.rategate.v1.DeletePolicyResponse\x12G\n" +
+	"\bResetKey\x12\x1c.rategate.v1.ResetKeyRequest\x1a\x1d.rategate.v1.ResetKeyResponseB6Z4github.com/Abolfazlrwm/rategate/api/proto;rategatepbb\x06proto3"
 
 var (
 	file_rategate_proto_rawDescOnce sync.Once
@@ -784,7 +890,7 @@ func file_rategate_proto_rawDescGZIP() []byte {
 }
 
 var file_rategate_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_rategate_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_rategate_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_rategate_proto_goTypes = []any{
 	(HealthCheckResponse_ServingStatus)(0), // 0: rategate.v1.HealthCheckResponse.ServingStatus
 	(*CheckRateLimitRequest)(nil),          // 1: rategate.v1.CheckRateLimitRequest
@@ -799,6 +905,8 @@ var file_rategate_proto_goTypes = []any{
 	(*UpdatePolicyRequest)(nil),            // 10: rategate.v1.UpdatePolicyRequest
 	(*DeletePolicyRequest)(nil),            // 11: rategate.v1.DeletePolicyRequest
 	(*DeletePolicyResponse)(nil),           // 12: rategate.v1.DeletePolicyResponse
+	(*ResetKeyRequest)(nil),                // 13: rategate.v1.ResetKeyRequest
+	(*ResetKeyResponse)(nil),               // 14: rategate.v1.ResetKeyResponse
 }
 var file_rategate_proto_depIdxs = []int32{
 	0,  // 0: rategate.v1.HealthCheckResponse.status:type_name -> rategate.v1.HealthCheckResponse.ServingStatus
@@ -812,15 +920,17 @@ var file_rategate_proto_depIdxs = []int32{
 	9,  // 8: rategate.v1.AdminService.GetPolicy:input_type -> rategate.v1.GetPolicyRequest
 	10, // 9: rategate.v1.AdminService.UpdatePolicy:input_type -> rategate.v1.UpdatePolicyRequest
 	11, // 10: rategate.v1.AdminService.DeletePolicy:input_type -> rategate.v1.DeletePolicyRequest
-	2,  // 11: rategate.v1.RateGateService.CheckRateLimit:output_type -> rategate.v1.CheckRateLimitResponse
-	4,  // 12: rategate.v1.RateGateService.HealthCheck:output_type -> rategate.v1.HealthCheckResponse
-	7,  // 13: rategate.v1.AdminService.ListPolicies:output_type -> rategate.v1.ListPoliciesResponse
-	5,  // 14: rategate.v1.AdminService.CreatePolicy:output_type -> rategate.v1.Policy
-	5,  // 15: rategate.v1.AdminService.GetPolicy:output_type -> rategate.v1.Policy
-	5,  // 16: rategate.v1.AdminService.UpdatePolicy:output_type -> rategate.v1.Policy
-	12, // 17: rategate.v1.AdminService.DeletePolicy:output_type -> rategate.v1.DeletePolicyResponse
-	11, // [11:18] is the sub-list for method output_type
-	4,  // [4:11] is the sub-list for method input_type
+	13, // 11: rategate.v1.AdminService.ResetKey:input_type -> rategate.v1.ResetKeyRequest
+	2,  // 12: rategate.v1.RateGateService.CheckRateLimit:output_type -> rategate.v1.CheckRateLimitResponse
+	4,  // 13: rategate.v1.RateGateService.HealthCheck:output_type -> rategate.v1.HealthCheckResponse
+	7,  // 14: rategate.v1.AdminService.ListPolicies:output_type -> rategate.v1.ListPoliciesResponse
+	5,  // 15: rategate.v1.AdminService.CreatePolicy:output_type -> rategate.v1.Policy
+	5,  // 16: rategate.v1.AdminService.GetPolicy:output_type -> rategate.v1.Policy
+	5,  // 17: rategate.v1.AdminService.UpdatePolicy:output_type -> rategate.v1.Policy
+	12, // 18: rategate.v1.AdminService.DeletePolicy:output_type -> rategate.v1.DeletePolicyResponse
+	14, // 19: rategate.v1.AdminService.ResetKey:output_type -> rategate.v1.ResetKeyResponse
+	12, // [12:20] is the sub-list for method output_type
+	4,  // [4:12] is the sub-list for method input_type
 	4,  // [4:4] is the sub-list for extension type_name
 	4,  // [4:4] is the sub-list for extension extendee
 	0,  // [0:4] is the sub-list for field type_name
@@ -837,7 +947,7 @@ func file_rategate_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rategate_proto_rawDesc), len(file_rategate_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

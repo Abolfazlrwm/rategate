@@ -42,6 +42,24 @@ func (a *GRPCAdminServer) RegisterServer(s *grpc.Server) {
 	pb.RegisterAdminServiceServer(s, a)
 }
 
+// ResetKey implements pb.AdminServiceServer.
+func (a *GRPCAdminServer) ResetKey(ctx context.Context, req *pb.ResetKeyRequest) (*pb.ResetKeyResponse, error) {
+	existed, err := a.core.ResetKey(ctx, req.GetKey(), req.GetAlgorithm())
+	if err != nil {
+		a.core.recordAdminOp("reset_key", "error")
+		switch {
+		case errors.Is(err, ErrInvalidArgument):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, ErrNotSupported):
+			return nil, status.Error(codes.Unimplemented, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, ErrStoreFailure.Error())
+		}
+	}
+	a.core.recordAdminOp("reset_key", "success")
+	return &pb.ResetKeyResponse{Existed: existed}, nil
+}
+
 // ListPolicies implements pb.AdminServiceServer.
 func (a *GRPCAdminServer) ListPolicies(_ context.Context, _ *pb.ListPoliciesRequest) (*pb.ListPoliciesResponse, error) {
 	all := a.core.Policies().List()

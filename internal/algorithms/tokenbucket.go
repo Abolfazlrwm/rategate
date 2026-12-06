@@ -140,6 +140,18 @@ func (t *TokenBucket) Reset() {
 	}
 }
 
+// Forget drops the state for one key and reports whether any existed. The
+// next Check for the key starts fresh (a full bucket / empty window / the
+// policy floor). Used by the admin "reset key" operation.
+func (t *TokenBucket) Forget(key string) bool {
+	shard := t.shardFor(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	_, ok := shard.buckets[key]
+	delete(shard.buckets, key)
+	return ok
+}
+
 // Sweep evicts bucket state for keys idle longer than `idle` (measured from
 // the last refill/Check) and returns the number of entries removed.
 //

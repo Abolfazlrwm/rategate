@@ -51,6 +51,15 @@ type AlgorithmSupporter interface {
 	Supports(algo string) bool
 }
 
+// KeyResetter is implemented by stores that can discard the state of a single
+// key for one algorithm, so an operator can clear a limit (for example to
+// unblock a customer after a mistaken burst) without touching other keys.
+type KeyResetter interface {
+	// ResetKey deletes the state of key under algo and reports whether any
+	// state existed.
+	ResetKey(ctx context.Context, algo, key string) (bool, error)
+}
+
 // SupportedAlgorithms returns the algorithms the named backend implements, or
 // nil for an unknown backend. It lets config validation run before any store
 // is constructed.

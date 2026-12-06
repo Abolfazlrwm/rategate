@@ -80,6 +80,20 @@ func (m *MemoryStore) Check(_ context.Context, algo, key string, policy algorith
 	}
 }
 
+// ResetKey implements [KeyResetter].
+func (m *MemoryStore) ResetKey(_ context.Context, algo, key string) (bool, error) {
+	switch algo {
+	case algorithms.AlgorithmTokenBucket:
+		return m.tokenBucket.Forget(key), nil
+	case algorithms.AlgorithmSlidingWindow:
+		return m.slidingWindow.Forget(key), nil
+	case algorithms.AlgorithmAdaptive:
+		return m.adaptive.Forget(key), nil
+	default:
+		return false, ErrUnknownAlgorithm{Algo: algo}
+	}
+}
+
 // Sweep evicts state for keys that have seen no traffic for `idle`, bounding
 // memory growth against floods of unique identifiers (the in-memory backend
 // has no TTL mechanism, so a janitor is the only bound). Returns the number

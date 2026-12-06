@@ -342,6 +342,18 @@ func (s *SlidingWindow) Reset() {
 	}
 }
 
+// Forget drops the state for one key and reports whether any existed. The
+// next Check for the key starts fresh (a full bucket / empty window / the
+// policy floor). Used by the admin "reset key" operation.
+func (s *SlidingWindow) Forget(key string) bool {
+	shard := s.shardFor(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	_, ok := shard.windows[key]
+	delete(shard.windows, key)
+	return ok
+}
+
 // Sweep evicts per-key window state idle longer than `idle` and returns the
 // number of entries removed. Both the exact ring (lastRotate) and the
 // approximate sketch (lastDecay) stamp every Check, so an evicted key is

@@ -12,6 +12,7 @@
 //	GET    /v1/admin/policies/:name    fetch one policy (404 if missing)
 //	PUT    /v1/admin/policies/:name    update a policy (404 if missing)
 //	DELETE /v1/admin/policies/:name    delete a policy (404 if missing)
+//	POST   /v1/admin/keys/reset        clear one key's limiter state
 //
 // Mutations go through the thread-safe admin.Registry, so they are safe to
 // issue concurrently with live /v1/check traffic. A created/updated policy is
@@ -68,21 +69,24 @@ func (h *HTTPServer) registerAdminRoutes(r *gin.Engine) {
 	if adminKey == "" {
 		adminKey = h.core.cfg.Server.APIKey // backward-compatible fallback
 	}
-	g := r.Group("/v1/admin/policies")
+	var gate gin.HandlerFunc
 	if adminKey != "" {
-		g.Use(AuthMiddleware(adminKey))
+		gate = AuthMiddleware(adminKey)
 	} else {
 		// Deny by default. An unauthenticated policy-mutation API would let
 		// anyone rewrite live rate limits (or poison them to unlimited), so
 		// with no credential configured the whole group is disabled. 503
 		// tells operators the feature exists but is switched off, not that
 		// they hit a wrong route.
-		g.Use(func(c *gin.Context) {
+		gate = func(c *gin.Context) {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
 				"error": "admin API is disabled: configure server.admin_api_key (or server.api_key) to enable it",
 			})
-		})
+		}
 	}
+	r.POST("/v1/admin/keys/reset", gate, h.handleResetKey)
+
+	g := r.Group("/v1/admin/policies", gate)
 	g.GET("", h.handleListPolicies)
 	g.POST("", h.handleCreatePolicy)
 	g.GET("/:name", h.handleGetPolicy)
@@ -167,6 +171,39 @@ func (h *HTTPServer) handleDeletePolicy(c *gin.Context) {
 	h.core.recordAdminOp("delete", "success")
 	h.core.refreshPolicyCount()
 	c.Status(http.StatusNoContent)
+}
+
+// resetKeyJSON is the body of POST /v1/admin/keys/reset. The key travels in
+// the body rather than the path because rate-limit keys routinely contain
+// '/' and other characters that do not survive path routing.
+type resetKeyJSON struct {
+	Key       string `json:"key"       binding:"required"`
+	Algorithm string `json:"algorithm"`
+}
+
+// handleResetKey implements POST /v1/admin/keys/reset.
+func (h *HTTPServer) handleResetKey(c *gin.Context) {
+	var body resetKeyJSON
+	if err := c.ShouldBindJSON(&body); err != nil {
+		h.core.recordAdminOp("reset_key", "error")
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	existed, err := h.core.ResetKey(c.Request.Context(), body.Key, body.Algorithm)
+	if err != nil {
+		h.core.recordAdminOp("reset_key", "error")
+		switch {
+		case errors.Is(err, ErrInvalidArgument):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		case errors.Is(err, ErrNotSupported):
+			c.JSON(http.StatusNotImplemented, gin.H{"error": err.Error()})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": ErrStoreFailure.Error()})
+		}
+		return
+	}
+	h.core.recordAdminOp("reset_key", "success")
+	c.JSON(http.StatusOK, gin.H{"existed": existed})
 }
 
 // adminStatusFor maps an admin.Registry / config.PolicyConfig validation error

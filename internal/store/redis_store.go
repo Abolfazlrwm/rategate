@@ -338,6 +338,19 @@ func parseSlidingWindowResult(res any, policy algorithms.Policy, now time.Time) 
 	return d, nil
 }
 
+// ResetKey implements [KeyResetter] with a single-key DEL, so it is
+// cluster-safe (ClusterStore inherits it).
+func (r *RedisStore) ResetKey(ctx context.Context, algo, key string) (bool, error) {
+	if !r.Supports(algo) {
+		return false, ErrUnknownAlgorithm{Algo: algo}
+	}
+	n, err := r.rdb.Del(ctx, r.prefixed(algo, key)).Result()
+	if err != nil {
+		return false, fmt.Errorf("redis reset %s: %w", algo, err)
+	}
+	return n > 0, nil
+}
+
 // prefixed builds the full Redis key for an algorithm+key pair.
 func (r *RedisStore) prefixed(algo, key string) string {
 	pfx := r.keyPrefix

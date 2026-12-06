@@ -212,6 +212,18 @@ func (a *AdaptiveLimiter) Reset() {
 	}
 }
 
+// Forget drops the state for one key and reports whether any existed. The
+// next Check for the key starts fresh (a full bucket / empty window / the
+// policy floor). Used by the admin "reset key" operation.
+func (a *AdaptiveLimiter) Forget(key string) bool {
+	shard := a.shardFor(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	_, ok := shard.states[key]
+	delete(shard.states, key)
+	return ok
+}
+
 // Sweep evicts adaptive state for keys idle longer than `idle` (measured from
 // the last Check, which every call refreshes via lastSeen) and returns the
 // number of entries removed. Called by the server janitor to bound memory; an
