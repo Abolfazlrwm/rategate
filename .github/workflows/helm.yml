@@ -23,11 +23,29 @@ jobs:
           helm lint deployments/helm/rategate
           helm lint deployments/helm/rategate --set auth.apiKey=x --set autoscaling.enabled=true --set serviceMonitor.enabled=true
 
+      - name: Alert rules (promtool check + unit tests)
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w --entrypoint promtool prom/prometheus:v3.5.0 \
+            check rules deployments/helm/rategate/files/alerts.yaml
+          docker run --rm -v "$PWD:/w" -w /w/deployments/observability --entrypoint promtool prom/prometheus:v3.5.0 \
+            test rules alerts_test.yaml
+
+      - name: Dashboard is valid JSON and queries only exported metrics
+        run: |
+          jq -e '.panels | length > 0' deployments/helm/rategate/files/grafana-dashboard.json >/dev/null
+          for m in $(grep -oE 'rategate_[a-z_]+' deployments/helm/rategate/files/grafana-dashboard.json deployments/helm/rategate/files/alerts.yaml | cut -d: -f2 | sed -E 's/_(bucket|count|sum)$//' | sort -u); do
+            grep -rq "Name: *\"${m#rategate_}\"" internal/observability/ || { echo "unknown metric $m" >&2; exit 1; }
+          done
+
       - name: Validate rendered manifests (kubeconform)
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
           helm template rg deployments/helm/rategate --set auth.apiKey=x --set autoscaling.enabled=true \
+            --set grafanaDashboard.enabled=true \
             | ./kubeconform -strict -summary -kubernetes-version 1.30.0
+          # CRD-backed resources must at least render.
+          helm template rg deployments/helm/rategate --set serviceMonitor.enabled=true --set prometheusRule.enabled=true \
+            | grep -q 'kind: PrometheusRule'
 
       - uses: helm/kind-action@v1
 

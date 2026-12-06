@@ -18,6 +18,7 @@ package observability
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
@@ -53,6 +54,9 @@ type Metrics struct {
 // registry to the /metrics handler.
 func NewMetrics() (*Metrics, *prometheus.Registry) {
 	reg := prometheus.NewRegistry()
+	// Standard Go runtime and process metrics (go_*, process_*): memory,
+	// goroutines, GC pauses, CPU and file descriptors.
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	factory := promauto.With(reg)
 
 	m := &Metrics{

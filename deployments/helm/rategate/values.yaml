@@ -115,3 +115,16 @@ serviceMonitor:
   enabled: false
   interval: 30s
   labels: {}
+
+# Alerting rules from files/alerts.yaml as a PrometheusRule (Prometheus
+# Operator CRDs required).
+prometheusRule:
+  enabled: false
+  labels: {}
+
+# The Grafana dashboard from files/grafana-dashboard.json as a ConfigMap that
+# the Grafana sidecar (kube-prometheus-stack) imports automatically.
+grafanaDashboard:
+  enabled: false
+  labels:
+    grafana_dashboard: "1"

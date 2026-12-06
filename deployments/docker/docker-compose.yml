@@ -47,14 +47,34 @@ services:
       - "9090:9090"   # gRPC
     restart: unless-stopped
 
-  # Optional: Prometheus scraping /metrics.
+  # Optional observability stack:
+  #   docker compose -f deployments/docker/docker-compose.yml --profile observability up
+  # Prometheus on :9091 (with RateGate's alert rules), Grafana on :3000
+  # (anonymous viewer, RateGate dashboard preloaded).
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.5.0
     profiles: ["observability"]
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../helm/rategate/files/alerts.yaml:/etc/prometheus/rules/alerts.yaml:ro
     ports:
       - "9091:9090"
     depends_on:
       - rategate
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["observability"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/rategate.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../helm/rategate/files/grafana-dashboard.json:/var/lib/grafana/dashboards/rategate.json:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
     restart: unless-stopped
