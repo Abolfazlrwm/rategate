@@ -48,8 +48,9 @@
   مثلاً تعداد ردیف‌های یک درج دسته‌ای یا تعداد توکن‌های یک درخواست LLM.
 - **دو پروتکل، یک رفتار.** gRPC و REST، SDK زبان Go برای هر دو، و
   میان‌افزار آماده برای Gin و `net/http`.
-- **قابل بهره‌برداری.** سیاست‌ها بدون ری‌استارت عوض می‌شوند (API ادمین، یا
-  بارگذاری مجدد فایل با SIGHUP یا پایش خودکار برای ConfigMap در کوبرنیتیز)،
+- **قابل بهره‌برداری.** سیاست‌ها بدون ری‌استارت عوض می‌شوند: یا از فایل
+  پیکربندی (با SIGHUP یا پایش خودکار برای ConfigMap در کوبرنیتیز) یا از
+  طریق API ادمین که با Redis بین همهٔ نمونه‌ها مشترک می‌شود،
   وضعیت یک کلید را می‌شود ریست کرد، و هنگام خاموش‌شدن ابتدا ترافیک تخلیه
   می‌شود. متریک Prometheus، قوانین هشدار، داشبورد Grafana و تریس
   OpenTelemetry آماده است.
@@ -113,7 +114,7 @@ r.Use(rategatemw.GinMiddleware(limiter, rategatemw.Options{
 
 ## مستندات
 
-- [پیکربندی](docs/CONFIGURATION.md) · [مرجع API](docs/api-reference.md) · [استقرار](docs/DEPLOYMENT.md) · [معماری](docs/architecture.md)
+- [پیکربندی](docs/CONFIGURATION.md) · [مرجع API](docs/api-reference.md) · [مشخصات OpenAPI](api/openapi.yaml) · [استقرار](docs/DEPLOYMENT.md) · [معماری](docs/architecture.md)
 - [بنچمارک‌ها](docs/benchmarks.md) · [سؤالات رایج](docs/FAQ.md) · [تغییرات](CHANGELOG.md)
 - تصمیم‌های معماری: [ADR-0001](docs/adr/0001-why-token-bucket-default.md) ·
   [ADR-0002](docs/adr/0002-redis-lua-scripts.md) ·

@@ -7,8 +7,8 @@ authors:
 repository-code: "https://github.com/Abolfazlrwm/rategate"
 url: "https://abolfazlrwm.github.io/rategate/"
 license: Apache-2.0
-version: "0.4.0"
-date-released: "2026-12-06"
+version: "0.5.0"
+date-released: "2026-12-07"
 keywords:
   - rate-limiting
   - rate-limiter
