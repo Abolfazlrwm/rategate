@@ -11,6 +11,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -113,11 +114,13 @@ func (h *HTTPServer) handleCheck(c *gin.Context) {
 
 	result, err := h.core.Check(c.Request.Context(), req, time.Now())
 	if err != nil {
-		if isUnknownPolicyErr(err) {
+		if errors.Is(err, ErrInvalidArgument) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		// Store failure: details are logged by Server.Check; the client gets
+		// a generic message so backend internals are not disclosed.
+		c.JSON(http.StatusInternalServerError, gin.H{"error": ErrStoreFailure.Error()})
 		return
 	}
 

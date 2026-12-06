@@ -8,6 +8,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -108,24 +109,40 @@ type CheckResult struct {
 	Algorithm  string
 }
 
-// Check resolves the policy for a request and delegates to the store.
+// ErrInvalidArgument is wrapped by every Check error caused by the caller's
+// input: a missing key, an unknown policy name, a malformed inline policy, or
+// an algorithm the server (or its store backend) does not implement.
+// Transports map it to HTTP 400 / codes.InvalidArgument.
 //
-// If req.PolicyName is non-empty, the named policy is looked up; otherwise
-// the inline req.Algorithm + req.Policy are used (algorithm defaults to the
-// configured default). now is the authoritative clock for the check; pass
-// time.Now() in production and a fixed time in tests.
-func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (CheckResult, error) {
+// Such errors are never subject to store.fail_open. Failing open is a
+// deliberate availability trade-off for *backend outages*; applying it to bad
+// input would let any client bypass the limiter just by sending limit=0 or an
+// unknown algorithm.
+var ErrInvalidArgument = errors.New("invalid argument")
+
+// ErrStoreFailure is wrapped by Check errors caused by the backing store
+// (e.g. Redis unreachable). Transports map it to HTTP 500 / codes.Internal
+// with a generic message; the underlying error is logged server-side only so
+// backend addresses and internals are not disclosed to clients.
+var ErrStoreFailure = errors.New("rate-limit store failure")
+
+func invalidArgument(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidArgument, fmt.Sprintf(format, args...))
+}
+
+// resolve turns a CheckRequest into the (algorithm, policy) pair to evaluate,
+// validating everything that depends only on the request and server config.
+func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 	if req.Key == "" {
-		return CheckResult{}, fmt.Errorf("key is required")
+		return "", algorithms.Policy{}, invalidArgument("key is required")
 	}
 
 	algo := req.Algorithm
 	policy := req.Policy
-
 	if req.PolicyName != "" {
 		p, ok := s.policies.Get(req.PolicyName)
 		if !ok {
-			return CheckResult{}, fmt.Errorf("unknown policy %q", req.PolicyName)
+			return "", algorithms.Policy{}, invalidArgument("unknown policy %q", req.PolicyName)
 		}
 		algo = p.Algorithm
 		policy = algorithms.Policy{
@@ -137,20 +154,58 @@ func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (Ch
 	if algo == "" {
 		algo = s.cfg.Store.DefaultAlgorithm
 	}
+	if !algorithms.IsKnown(algo) {
+		return "", algorithms.Policy{}, invalidArgument("unknown algorithm %q", algo)
+	}
+	if sup, ok := s.store.(store.AlgorithmSupporter); ok && !sup.Supports(algo) {
+		return "", algorithms.Policy{}, invalidArgument("algorithm %q is not supported by the %s store", algo, s.store.Name())
+	}
+	if err := policy.Validate(algo); err != nil {
+		return "", algorithms.Policy{}, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+	}
+	return algo, policy, nil
+}
 
-	storeStart := time.Now()
+// Check resolves the policy for a request and delegates to the store.
+//
+// If req.PolicyName is non-empty, the named policy is looked up; otherwise
+// the inline req.Algorithm + req.Policy are used (algorithm defaults to the
+// configured default). now is the authoritative clock for the check; pass
+// time.Now() in production and a fixed time in tests.
+//
+// Errors wrap either [ErrInvalidArgument] (caller's fault, never failed open)
+// or [ErrStoreFailure] (backend fault, failed open when store.fail_open).
+func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (CheckResult, error) {
+	start := time.Now()
+	algo, policy, err := s.resolve(req)
+	if err != nil {
+		return CheckResult{Algorithm: algo, Limit: req.Policy.Limit}, err
+	}
+
 	d, err := s.store.Check(ctx, algo, req.Key, policy, now)
-	storeLatency := time.Since(storeStart).Seconds()
+	storeLatency := time.Since(start).Seconds()
+
+	if err != nil {
+		// Defense in depth: a store may still reject the input (e.g. a
+		// third-party Store with stricter rules). That is a client error
+		// and must not be failed open either.
+		var invalidPolicy algorithms.ErrInvalidPolicy
+		var unknownAlgo store.ErrUnknownAlgorithm
+		if errors.As(err, &invalidPolicy) || errors.As(err, &unknownAlgo) {
+			return CheckResult{Algorithm: algo, Limit: policy.Limit}, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+		}
+	}
 
 	// fail-open: if the store errored and the operator opted in via
 	// store.fail_open, admit the request so a limiter outage does not take
 	// down the protected service (availability over safety). The default
 	// (fail_open=false) keeps fail-closed semantics.
 	allowed := d.Allowed
-	if err != nil && s.cfg.Store.FailOpen {
-		allowed = true
-		s.logger.Warn("store check failed; failing open",
-			"store", s.store.Name(), "algorithm", algo, "key", req.Key, "error", err)
+	if err != nil {
+		allowed = s.cfg.Store.FailOpen
+		s.logger.Warn("store check failed",
+			"store", s.store.Name(), "algorithm", algo, "key", req.Key,
+			"fail_open", s.cfg.Store.FailOpen, "error", err)
 	}
 
 	decision := "denied"
@@ -160,6 +215,7 @@ func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (Ch
 	if s.metrics != nil {
 		s.metrics.RecordDecision(s.store.Name(), algo, decision)
 		s.metrics.ObserveStoreLatency(s.store.Name(), "check", storeLatency)
+		s.metrics.ObserveRequestLatency(s.store.Name(), algo, time.Since(start).Seconds())
 	}
 
 	if err != nil {
@@ -170,7 +226,7 @@ func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (Ch
 		}
 		// Fail-closed (default): surface the error so the transport returns
 		// 500 / codes.Internal — the limiter is broken, not silently denying.
-		return CheckResult{Algorithm: algo, Limit: policy.Limit}, err
+		return CheckResult{Algorithm: algo, Limit: policy.Limit}, fmt.Errorf("%w: %w", ErrStoreFailure, err)
 	}
 	return CheckResult{
 		Allowed:    d.Allowed,

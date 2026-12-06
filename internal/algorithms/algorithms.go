@@ -12,7 +12,10 @@
 // All implementations must be safe for concurrent use.
 package algorithms
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Decision is the result of a single rate-limit check.
 //
@@ -93,8 +96,11 @@ func (p Policy) Validate(algo string) error {
 	}
 	switch algo {
 	case "tokenbucket":
-		if p.RefillPerSecond <= 0 {
-			return ErrInvalidPolicy{Algo: algo, Reason: "refill_per_second must be > 0"}
+		// NaN compares false against everything, so `<= 0` alone would let a
+		// NaN rate through (and +Inf would mean "unlimited"); both are
+		// rejected explicitly.
+		if p.RefillPerSecond <= 0 || math.IsNaN(p.RefillPerSecond) || math.IsInf(p.RefillPerSecond, 0) {
+			return ErrInvalidPolicy{Algo: algo, Reason: "refill_per_second must be a finite number > 0"}
 		}
 	case "slidingwindow":
 		if p.Window <= 0 {
@@ -126,3 +132,15 @@ const (
 	AlgorithmSlidingWindow = "slidingwindow"
 	AlgorithmAdaptive      = "adaptive"
 )
+
+// IsKnown reports whether name is one of the algorithms RateGate implements.
+// Whether a particular store backend supports it is a separate question
+// (see store.AlgorithmSupporter).
+func IsKnown(name string) bool {
+	switch name {
+	case AlgorithmTokenBucket, AlgorithmSlidingWindow, AlgorithmAdaptive:
+		return true
+	default:
+		return false
+	}
+}

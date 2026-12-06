@@ -58,6 +58,10 @@ func NewMemoryStore(opts MemoryOptions) *MemoryStore {
 	}
 }
 
+// Supports implements [AlgorithmSupporter]: the memory store implements every
+// algorithm.
+func (m *MemoryStore) Supports(algo string) bool { return backendSupports("memory", algo) }
+
 // Name implements [Store]. Returns "memory".
 func (m *MemoryStore) Name() string { return "memory" }
 

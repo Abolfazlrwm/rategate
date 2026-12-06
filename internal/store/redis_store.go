@@ -174,6 +174,11 @@ func NewRedisStoreWithClient(rdb redis.Cmdable, keyPrefix string) *RedisStore {
 	return &RedisStore{rdb: rdb, tb: tokenBucketScript, sw: slidingWindowScript, keyPrefix: keyPrefix}
 }
 
+// Supports implements [AlgorithmSupporter]. The Redis scripts implement token
+// bucket and sliding window; the adaptive limiter is memory-only (ADR-0004).
+// ClusterStore inherits this via embedding.
+func (r *RedisStore) Supports(algo string) bool { return backendSupports("redis", algo) }
+
 // Name implements [Store]. Returns "redis".
 func (r *RedisStore) Name() string { return "redis" }
 

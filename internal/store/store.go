@@ -42,6 +42,39 @@ type Store interface {
 	Close() error
 }
 
+// AlgorithmSupporter is implemented by stores that can report which
+// algorithms they implement. The server uses it to reject an unsupported
+// algorithm as a client error (400 / InvalidArgument) before touching the
+// backend, and config validation uses it to refuse policies a backend could
+// never evaluate (e.g. "adaptive" on Redis).
+type AlgorithmSupporter interface {
+	Supports(algo string) bool
+}
+
+// SupportedAlgorithms returns the algorithms the named backend implements, or
+// nil for an unknown backend. It lets config validation run before any store
+// is constructed.
+func SupportedAlgorithms(backend string) []string {
+	switch backend {
+	case "memory":
+		return []string{algorithms.AlgorithmTokenBucket, algorithms.AlgorithmSlidingWindow, algorithms.AlgorithmAdaptive}
+	case "redis", "redis-cluster":
+		return []string{algorithms.AlgorithmTokenBucket, algorithms.AlgorithmSlidingWindow}
+	default:
+		return nil
+	}
+}
+
+// backendSupports reports whether algo is in SupportedAlgorithms(backend).
+func backendSupports(backend, algo string) bool {
+	for _, a := range SupportedAlgorithms(backend) {
+		if a == algo {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrUnknownAlgorithm is returned when a Store.Check is called with an
 // algorithm name the store does not recognize.
 type ErrUnknownAlgorithm struct {

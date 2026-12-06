@@ -5,7 +5,7 @@ package server
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"time"
 
 	"google.golang.org/grpc"
@@ -51,10 +51,6 @@ func (g *GRPCServer) RegisterServer(s *grpc.Server) {
 
 // CheckRateLimit implements pb.RateGateServiceServer.
 func (g *GRPCServer) CheckRateLimit(ctx context.Context, req *pb.CheckRateLimitRequest) (*pb.CheckRateLimitResponse, error) {
-	if req.GetKey() == "" {
-		return nil, status.Error(codes.InvalidArgument, "key is required")
-	}
-
 	policy := algorithms.Policy{
 		Limit:           req.GetLimit(),
 		RefillPerSecond: req.GetRefillPerSecond(),
@@ -69,11 +65,12 @@ func (g *GRPCServer) CheckRateLimit(ctx context.Context, req *pb.CheckRateLimitR
 
 	result, err := g.core.Check(ctx, cr, time.Now())
 	if err != nil {
-		// Distinguish "unknown policy" (InvalidArgument) from store errors.
-		if isUnknownPolicyErr(err) {
+		if errors.Is(err, ErrInvalidArgument) {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		return nil, status.Error(codes.Internal, err.Error())
+		// Store failure: the detail is logged by Server.Check; clients get a
+		// generic message so backend internals are not disclosed.
+		return nil, status.Error(codes.Internal, ErrStoreFailure.Error())
 	}
 
 	return &pb.CheckRateLimitResponse{
@@ -101,11 +98,4 @@ func (g *GRPCServer) HealthCheck(ctx context.Context, _ *pb.HealthCheckRequest) 
 		st = pb.HealthCheckResponse_SERVING_STATUS_UNSPECIFIED
 	}
 	return &pb.HealthCheckResponse{Status: st}, nil
-}
-
-// isUnknownPolicyErr returns true if err is the "unknown policy" error from
-// the core Check. We string-match via HasPrefix to avoid exporting an error
-// type from the core package; the message prefix is stable.
-func isUnknownPolicyErr(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "unknown policy")
 }

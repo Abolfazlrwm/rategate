@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"strings"
 	"time"
 
@@ -180,8 +181,8 @@ func (p PolicyConfig) Validate() error {
 	}
 	switch p.Algorithm {
 	case "tokenbucket":
-		if p.RefillPerSecond <= 0 {
-			return fmt.Errorf("policy %q: refill_per_second must be > 0 for tokenbucket", p.Name)
+		if p.RefillPerSecond <= 0 || math.IsNaN(p.RefillPerSecond) || math.IsInf(p.RefillPerSecond, 0) {
+			return fmt.Errorf("policy %q: refill_per_second must be a finite number > 0 for tokenbucket", p.Name)
 		}
 	case "slidingwindow":
 		if p.Window <= 0 {
