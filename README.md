@@ -156,12 +156,24 @@ make build
 ### Option C — Redis-backed, via Docker Compose
 
 ```bash
-docker compose -f deployments/docker/docker-compose.yml up --build
-# server on :8080 (REST) and :9090 (gRPC), Redis on :6379
+docker compose -f deployments/docker/docker-compose.yml --profile observability up --build
+# REST :8080, gRPC :9090, Redis :6379, Prometheus :9091, Grafana :3000 (dashboard preloaded)
 curl -s -X POST localhost:8080/v1/check \
   -H 'content-type: application/json' \
   -d '{"key":"user:1","limit_name":"default"}'
 ```
+
+### Option D — Kubernetes, via Helm
+
+```bash
+helm install rategate deployments/helm/rategate -n rategate --create-namespace \
+  --set auth.apiKey="$(openssl rand -hex 24)" \
+  --set auth.adminApiKey="$(openssl rand -hex 24)" \
+  --set config.redis.addr=redis-master.redis:6379
+```
+
+The chart is installed on a kind cluster in CI on every change. Policy edits
+go live without restarting pods; see [DEPLOYMENT](docs/DEPLOYMENT.md#helm-recommended).
 
 A sample config file with named policies lives at
 [`config.example.yaml`](config.example.yaml).
@@ -227,7 +239,11 @@ server, and the client SDK in action.
 | Policy config | YAML + env | runtime admin REST + gRPC API | — | — | — |
 | Correctness | — | — | — | active-key eviction fixed | Redis `ResetAt`, limit decreases, window changes |
 
-> **Planned for v0.4.0:** per-tenant quotas, gRPC streaming of live decisions,
+v0.4.0 adds live policy reload (SIGHUP / config polling), graceful drain,
+`--validate`, a Helm chart, alert rules and a Grafana dashboard, and runs the
+test suite against real Redis and Redis Cluster and the chart on kind.
+
+> **Planned for v0.5.0:** per-tenant quotas, gRPC streaming of live decisions,
 > congestion-response adaptive limiting, Echo/Fiber middleware, a Python SDK,
 > HCL policy config, and a WASM Envoy filter.
 
@@ -291,11 +307,12 @@ Enforced in CI on every pull request (details in
 | **v0.2.0** | Redis Cluster backend + adaptive (AIMD) limiter + admin REST + gRPC API + Go 1.26 |
 | **v0.2.1** | production hardening — fail-open, admin API key, gRPC auth/reflection/keepalive, admin metrics |
 | **v0.2.2** | correctness hardening — janitor preserves active limiter state; HTTP SDK retains 429 backoff metadata |
-| **v0.3.0** | security & correctness audit (fail-open bypass, middleware enforcement, constant-time auth, gRPC recovery), weighted checks, admin key reset, working tracing *(current `main`)* |
-| v0.4.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
+| **v0.3.0** | security & correctness audit (fail-open bypass, middleware enforcement, constant-time auth, gRPC recovery), weighted checks, admin key reset, working tracing |
+| **v0.4.0** | live policy reload, graceful drain, Helm chart, alerts + dashboard, real-Redis and Kubernetes tests in CI *(current `main`)* |
+| v0.5.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
 | v1.0.0 | production-ready with SLAs |
 
-> **Note:** `main` now contains the full v0.1.0 through v0.3.0 surface. Version tags track which features are *blessed as stable* at each
+> **Note:** `main` now contains the full v0.1.0 through v0.4.0 surface. Version tags track which features are *blessed as stable* at each
 > release; until a tag is cut, the default branch is the source of truth.
 
 ## Docker image

@@ -16,6 +16,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WASM filter for Envoy.
 - Head-to-head benchmarks against Stripe, Cloudflare, Upstash.
 
+## [0.4.0] - 2026-12-06
+
+Operability release: the server behaves correctly under an orchestrator, is
+tested against real Redis and on Kubernetes, and ships with deployment and
+monitoring assets.
+
+### Added
+- **Live policy reload.** `SIGHUP`, or `server.config_poll_interval`, re-reads
+  the config file and swaps the policy set atomically after validating all of
+  it; an invalid file keeps the running policies. Works with Kubernetes
+  ConfigMap volumes. Counted in `rategate_config_reloads_total{result}`.
+- **Graceful drain.** `server.shutdown_delay` keeps serving after the server
+  reports not-ready (REST `/readyz` and gRPC health), and
+  `server.shutdown_timeout` bounds the drain.
+- **`--validate`** checks a configuration (including flags and environment)
+  and exits.
+- **Helm chart** (`deployments/helm/rategate`): named policies required by
+  default, non-root read-only pods, PDB, topology spread, optional HPA,
+  ServiceMonitor, PrometheusRule and Grafana dashboard. Policy edits go live
+  without restarting pods.
+- **Monitoring assets:** Prometheus alert rules with `promtool` unit tests, a
+  Grafana dashboard, and a docker-compose observability profile that wires
+  both up.
+- `rategate_store_errors_total{store,operation}`, plus Go runtime and process
+  metrics (`go_*`, `process_*`).
+
+### Fixed
+- A listener failing at runtime made the process exit with status 0.
+- The REST port was bound after readiness was reported, so a busy port failed
+  late; both listeners are now bound before the server reports ready.
+- Shutdown could hang indefinitely on long-lived gRPC streams.
+- Container images are tagged `0.4.0` (no `v`) by the publish workflow, but the
+  Kubernetes manifest and docs referenced `:v0.3.0`, which did not exist.
+  Images are now published under both forms.
+- Documentation: release asset names and the checksum command in
+  DEPLOYMENT.md, metric names in the production checklist, and package docs
+  that described a "HyperLogLog" sliding window.
+
+### Testing
+- Integration tests against Redis 7 and a 3-node Redis Cluster in CI,
+  including exact admission under 320 concurrent checks per algorithm.
+- The Helm chart is installed on a kind cluster in CI and exercised end to
+  end, including a live policy change.
+- `govulncheck` and a `go mod tidy` check run on every pull request.
+
+### Changed
+- Dependencies: go-redis 9.24.1, OpenTelemetry 1.48.0, miniredis 2.41.0.
+- Server lifecycle moved from `main` into `internal/app`.
+
 ## [0.3.0] - 2026-12-06
 
 An engineering audit release. Every fix below was reproduced with a failing

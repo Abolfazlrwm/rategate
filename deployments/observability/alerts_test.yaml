@@ -18,6 +18,9 @@ tests:
         alertname: RateGateStoreErrors
         exp_alerts:
           - exp_labels: {severity: critical, store: redis}
+            exp_annotations:
+              summary: "RateGate cannot reach its redis store"
+              description: "Checks are failing at 1/s. With store.fail_open=false clients receive errors; with fail_open=true traffic is admitted without limits. Check the backend and /readyz."
 
   - name: a healthy store does not alert
     interval: 1m
@@ -39,6 +42,9 @@ tests:
         alertname: RateGateConfigReloadFailing
         exp_alerts:
           - exp_labels: {severity: warning, result: error}
+            exp_annotations:
+              summary: "RateGate rejected a configuration reload"
+              description: "The config file changed but failed validation, so the previous policies are still in force. The server log has the reason."
 
   - name: deny ratio above half for fifteen minutes
     interval: 1m
@@ -52,3 +58,6 @@ tests:
         alertname: RateGateDenyRatioHigh
         exp_alerts:
           - exp_labels: {severity: info}
+            exp_annotations:
+              summary: "RateGate is denying 80% of checks"
+              description: "More than half of all checks are denied. This can be an attack or abusive client, or a policy that is too strict for real traffic."
