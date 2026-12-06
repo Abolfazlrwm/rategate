@@ -45,6 +45,11 @@ type Metrics struct {
 	// ("check" | "reset"). Validation errors are not counted.
 	StoreErrors *prometheus.CounterVec
 
+	// PolicySyncs counts refreshes from the shared policy store by result
+	// ("success" | "partial" | "error"); "partial" means some stored
+	// policies were skipped as invalid.
+	PolicySyncs *prometheus.CounterVec
+
 	// ConfigReloads counts configuration reloads by result
 	// ("success" | "error" | "unchanged").
 	ConfigReloads *prometheus.CounterVec
@@ -107,6 +112,12 @@ func NewMetrics() (*Metrics, *prometheus.Registry) {
 			Help:      "Store backend failures, partitioned by store and operation.",
 		}, []string{"store", "operation"}),
 
+		PolicySyncs: factory.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rategate",
+			Name:      "policy_syncs_total",
+			Help:      "Refreshes from the shared policy store, partitioned by result.",
+		}, []string{"result"}),
+
 		ConfigReloads: factory.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "rategate",
 			Name:      "config_reloads_total",
@@ -146,6 +157,11 @@ func (m *Metrics) RecordAdminOp(operation, status string) {
 // RecordStoreError counts one backend failure.
 func (m *Metrics) RecordStoreError(store, operation string) {
 	m.StoreErrors.WithLabelValues(store, operation).Inc()
+}
+
+// RecordPolicySync counts one refresh from the shared policy store.
+func (m *Metrics) RecordPolicySync(result string) {
+	m.PolicySyncs.WithLabelValues(result).Inc()
 }
 
 // RecordConfigReload counts one configuration reload attempt.

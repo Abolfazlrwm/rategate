@@ -72,18 +72,17 @@ func (a *GRPCAdminServer) ListPolicies(_ context.Context, _ *pb.ListPoliciesRequ
 }
 
 // CreatePolicy implements pb.AdminServiceServer.
-func (a *GRPCAdminServer) CreatePolicy(_ context.Context, req *pb.CreatePolicyRequest) (*pb.Policy, error) {
+func (a *GRPCAdminServer) CreatePolicy(ctx context.Context, req *pb.CreatePolicyRequest) (*pb.Policy, error) {
 	if req.GetPolicy() == nil {
 		a.core.recordAdminOp("create", "error")
 		return nil, status.Error(codes.InvalidArgument, "policy is required")
 	}
 	p := policyFromProto(req.GetPolicy())
-	if err := a.core.Policies().Create(p); err != nil {
+	if err := a.core.CreatePolicy(ctx, p); err != nil {
 		a.core.recordAdminOp("create", "error")
-		return nil, status.Error(adminCodeFor(err), err.Error())
+		return nil, status.Error(adminCodeFor(err), adminMessage(err))
 	}
 	a.core.recordAdminOp("create", "success")
-	a.core.refreshPolicyCount()
 	return policyToProto(p), nil
 }
 
@@ -100,7 +99,7 @@ func (a *GRPCAdminServer) GetPolicy(_ context.Context, req *pb.GetPolicyRequest)
 
 // UpdatePolicy implements pb.AdminServiceServer. The request name must match
 // the policy name (no rename via Update), mirroring the REST PUT rule.
-func (a *GRPCAdminServer) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyRequest) (*pb.Policy, error) {
+func (a *GRPCAdminServer) UpdatePolicy(ctx context.Context, req *pb.UpdatePolicyRequest) (*pb.Policy, error) {
 	if req.GetPolicy() == nil {
 		a.core.recordAdminOp("update", "error")
 		return nil, status.Error(codes.InvalidArgument, "policy is required")
@@ -114,23 +113,21 @@ func (a *GRPCAdminServer) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyRe
 		a.core.recordAdminOp("update", "error")
 		return nil, status.Error(codes.InvalidArgument, "name in request must match policy.name")
 	}
-	if err := a.core.Policies().Update(p); err != nil {
+	if err := a.core.UpdatePolicy(ctx, p); err != nil {
 		a.core.recordAdminOp("update", "error")
-		return nil, status.Error(adminCodeFor(err), err.Error())
+		return nil, status.Error(adminCodeFor(err), adminMessage(err))
 	}
-	// Update does not change the policy count, so the gauge is not refreshed.
 	a.core.recordAdminOp("update", "success")
 	return policyToProto(p), nil
 }
 
 // DeletePolicy implements pb.AdminServiceServer.
-func (a *GRPCAdminServer) DeletePolicy(_ context.Context, req *pb.DeletePolicyRequest) (*pb.DeletePolicyResponse, error) {
-	if err := a.core.Policies().Delete(req.GetName()); err != nil {
+func (a *GRPCAdminServer) DeletePolicy(ctx context.Context, req *pb.DeletePolicyRequest) (*pb.DeletePolicyResponse, error) {
+	if err := a.core.DeletePolicy(ctx, req.GetName()); err != nil {
 		a.core.recordAdminOp("delete", "error")
-		return nil, status.Error(adminCodeFor(err), err.Error())
+		return nil, status.Error(adminCodeFor(err), adminMessage(err))
 	}
 	a.core.recordAdminOp("delete", "success")
-	a.core.refreshPolicyCount()
 	return &pb.DeletePolicyResponse{}, nil
 }
 
@@ -169,6 +166,8 @@ func adminCodeFor(err error) codes.Code {
 		return codes.AlreadyExists
 	case errors.As(err, &notFoundErr):
 		return codes.NotFound
+	case errors.Is(err, ErrStoreFailure):
+		return codes.Unavailable
 	default:
 		// PolicyConfig.Validate() returns plain fmt.Errorf values for bad
 		// input (missing name, non-positive limit, unknown algorithm, missing

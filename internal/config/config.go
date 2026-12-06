@@ -55,8 +55,42 @@ type Config struct {
 	Redis         RedisConfig         `mapstructure:"redis"`
 	Cluster       RedisClusterConfig  `mapstructure:"cluster"`
 	Policies      []PolicyConfig      `mapstructure:"policies"`
+	PolicyStore   PolicyStoreConfig   `mapstructure:"policy_store"`
 	Observability ObservabilityConfig `mapstructure:"observability"`
 	Log           LogConfig           `mapstructure:"log"`
+}
+
+// PolicyStoreConfig selects where the runtime policy set lives.
+//
+// With "local" (the default) each instance holds its own copy: the config
+// file is the source of truth (reloaded on SIGHUP or polling) and admin API
+// changes affect only the instance that receives them. With "redis" the
+// policies live in the store's Redis (or Redis Cluster), admin API changes
+// reach every instance, and the file's policies only seed an empty store.
+type PolicyStoreConfig struct {
+	Backend string `mapstructure:"backend"`
+
+	// ResyncInterval is how often an instance re-reads the shared store even
+	// without a change notification, bounding staleness if a notification
+	// is missed. Zero falls back to 30s.
+	ResyncInterval time.Duration `mapstructure:"resync_interval"`
+}
+
+// Policy store backends.
+const (
+	PolicyStoreLocal = "local"
+	PolicyStoreRedis = "redis"
+)
+
+// Shared reports whether policies live in a store shared by all instances.
+func (p PolicyStoreConfig) Shared() bool { return p.Backend == PolicyStoreRedis }
+
+// EffectiveResyncInterval returns ResyncInterval, or 30s when unset.
+func (p PolicyStoreConfig) EffectiveResyncInterval() time.Duration {
+	if p.ResyncInterval > 0 {
+		return p.ResyncInterval
+	}
+	return 30 * time.Second
 }
 
 // ServerConfig holds the network listener settings.
@@ -360,6 +394,9 @@ func New() *viper.Viper {
 	v.SetDefault("cluster.max_redirects", 3)
 	v.SetDefault("cluster.prefix", DefaultRedisPrefix)
 
+	v.SetDefault("policy_store.backend", PolicyStoreLocal)
+	v.SetDefault("policy_store.resync_interval", 30*time.Second)
+
 	v.SetDefault("observability.metrics_enabled", DefaultMetricsEnabled)
 	v.SetDefault("observability.tracing_enabled", DefaultTracingEnabled)
 	v.SetDefault("observability.otlp_endpoint", "")
@@ -425,7 +462,26 @@ func (c *Config) Validate() error {
 	if err := c.validateObservability(); err != nil {
 		return err
 	}
+	if err := c.validatePolicyStore(); err != nil {
+		return err
+	}
 	return c.validatePolicies()
+}
+
+func (c *Config) validatePolicyStore() error {
+	switch c.PolicyStore.Backend {
+	case "", PolicyStoreLocal:
+	case PolicyStoreRedis:
+		if c.Store.Backend != "redis" && c.Store.Backend != "redis-cluster" {
+			return fmt.Errorf("policy_store.backend=redis requires store.backend redis or redis-cluster, got %q", c.Store.Backend)
+		}
+	default:
+		return fmt.Errorf("invalid policy_store.backend %q: want local|redis", c.PolicyStore.Backend)
+	}
+	if c.PolicyStore.ResyncInterval < 0 {
+		return fmt.Errorf("policy_store.resync_interval must not be negative")
+	}
+	return nil
 }
 
 func (c *Config) validateObservability() error {

@@ -48,6 +48,13 @@ config:
   log:
     level: info
     format: json
+  # Where the runtime policy set lives:
+  #   local - from this file; edits go live through config polling. Admin
+  #           API changes affect only the pod that receives them.
+  #   redis - shared by all pods through the store's Redis; manage policies
+  #           with the admin API. This file then only seeds an empty store.
+  policy_store:
+    backend: local
   policies:
     - name: default
       algorithm: tokenbucket

@@ -18,11 +18,13 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/Abolfazlrwm/rategate/internal/config"
 	"github.com/Abolfazlrwm/rategate/internal/observability"
+	"github.com/Abolfazlrwm/rategate/internal/policystore"
 	"github.com/Abolfazlrwm/rategate/internal/server"
 	"github.com/Abolfazlrwm/rategate/internal/store"
 )
@@ -45,6 +47,9 @@ type App struct {
 
 	reloadMu    sync.Mutex
 	fingerprint []byte
+
+	// sharedPolicies is set when policy_store.backend is "redis".
+	sharedPolicies *policystore.Redis
 }
 
 // New builds the store, observability and both transports, and binds the
@@ -86,6 +91,11 @@ func (a *App) build(ctx context.Context) error {
 		return err
 	}
 	a.core = server.New(cfg, a.store, metrics, a.logger)
+	if cfg.PolicyStore.Shared() {
+		if err := a.attachSharedPolicies(ctx); err != nil {
+			return err
+		}
+	}
 
 	lc := net.ListenConfig{}
 	if a.grpcLis, err = lc.Listen(ctx, "tcp", net.JoinHostPort(cfg.Server.GRPCHost, fmt.Sprint(cfg.Server.GRPCPort))); err != nil {
@@ -159,6 +169,13 @@ func (a *App) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			a.runJanitor(bg, sweeper)
+		}()
+	}
+	if a.sharedPolicies != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.followSharedPolicies(bg, &wg)
 		}()
 	}
 	if a.loader != nil && a.cfg.Server.ConfigPollInterval > 0 {
@@ -255,7 +272,14 @@ func (a *App) Reload() error {
 		a.logger.Error("config reload failed; keeping current policies", "error", err)
 		return err
 	}
-	if err := a.core.ReloadPolicies(next); err != nil {
+	if a.sharedPolicies != nil {
+		// The shared store is the source of truth; file policies only seed
+		// an empty store.
+		if !reflect.DeepEqual(a.cfg.Policies, next.Policies) {
+			a.logger.Warn("policies in the config file changed but were not applied: policy_store.backend is redis; manage policies through the admin API")
+		}
+		a.core.RecordConfigReload("unchanged")
+	} else if err := a.core.ReloadPolicies(next); err != nil {
 		a.logger.Error("config reload rejected; keeping current policies", "error", err)
 		return err
 	}
@@ -264,6 +288,76 @@ func (a *App) Reload() error {
 	}
 	a.fingerprint, _ = a.loader.Fingerprint()
 	return nil
+}
+
+// attachSharedPolicies connects the policy registry to the shared store in
+// the limiter's Redis. A Redis outage at startup is not fatal: the instance
+// serves the file's policies until the first successful sync.
+func (a *App) attachSharedPolicies(ctx context.Context) error {
+	rs, ok := a.store.(interface {
+		SharedClient() (redis.UniversalClient, bool)
+		KeyPrefix() string
+	})
+	if !ok {
+		return fmt.Errorf("policy_store.backend=redis needs a Redis store, got %s", a.store.Name())
+	}
+	client, ok := rs.SharedClient()
+	if !ok {
+		return errors.New("policy_store.backend=redis: the Redis client does not support Pub/Sub")
+	}
+	a.sharedPolicies = policystore.NewRedis(client, rs.KeyPrefix())
+	a.core.UseSharedPolicies(a.sharedPolicies)
+
+	seeded, err := a.sharedPolicies.Seed(ctx, a.cfg.Policies)
+	switch {
+	case err != nil:
+		a.logger.Warn("could not seed the shared policy store", "error", err)
+	case seeded:
+		a.logger.Info("seeded the shared policy store from the config file", "policies", len(a.cfg.Policies))
+	}
+	if err := a.core.SyncPolicies(ctx); err != nil {
+		a.logger.Warn("shared policy store unreachable; serving file policies until it is", "error", err)
+	}
+	return nil
+}
+
+// followSharedPolicies keeps the local cache in sync with the shared store:
+// immediately on change notifications, and every resync_interval regardless.
+func (a *App) followSharedPolicies(ctx context.Context, wg *sync.WaitGroup) {
+	changed := make(chan struct{}, 1)
+	signal := func() {
+		select {
+		case changed <- struct{}{}:
+		default: // a sync is already pending
+		}
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			if err := a.sharedPolicies.Watch(ctx, signal); err != nil {
+				a.logger.Warn("policy change notifications interrupted; retrying", "error", err)
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Second):
+				}
+			}
+		}
+	}()
+
+	t := time.NewTicker(a.cfg.PolicyStore.EffectiveResyncInterval())
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		case <-t.C:
+		}
+		if err := a.core.SyncPolicies(ctx); err != nil && ctx.Err() == nil {
+			a.logger.Warn("policy sync failed", "error", err)
+		}
+	}
 }
 
 // pollConfig reloads when the config file's contents change.

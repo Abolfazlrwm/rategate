@@ -100,6 +100,38 @@ func TestValidate_Observability(t *testing.T) {
 	}
 }
 
+func TestValidate_PolicyStore(t *testing.T) {
+	c := validBase("memory")
+	c.PolicyStore.Backend = PolicyStoreRedis
+	if err := c.Validate(); err == nil {
+		t.Fatal("a shared policy store needs a Redis backend")
+	}
+	for _, backend := range []string{"redis", "redis-cluster"} {
+		c = validBase(backend)
+		c.PolicyStore.Backend = PolicyStoreRedis
+		if err := c.Validate(); err != nil {
+			t.Fatalf("%s: %v", backend, err)
+		}
+		if !c.PolicyStore.Shared() {
+			t.Fatal("Shared() must report true for redis")
+		}
+	}
+	c = validBase("memory")
+	c.PolicyStore.Backend = "etcd"
+	if err := c.Validate(); err == nil {
+		t.Fatal("unknown policy store backend accepted")
+	}
+	c = validBase("memory")
+	c.PolicyStore.ResyncInterval = -time.Second
+	if err := c.Validate(); err == nil {
+		t.Fatal("negative resync interval accepted")
+	}
+	if (PolicyStoreConfig{}).EffectiveResyncInterval() != 30*time.Second ||
+		(PolicyStoreConfig{ResyncInterval: time.Second}).EffectiveResyncInterval() != time.Second {
+		t.Fatal("EffectiveResyncInterval")
+	}
+}
+
 func TestBackendSupports(t *testing.T) {
 	if !BackendSupports("memory", "adaptive") || BackendSupports("redis", "adaptive") || BackendSupports("nope", "tokenbucket") {
 		t.Fatal("BackendSupports matrix is wrong")

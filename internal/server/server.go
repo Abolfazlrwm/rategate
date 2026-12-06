@@ -31,6 +31,7 @@ type Server struct {
 	logger    *slog.Logger
 	ready     atomic.Bool
 	startedAt time.Time
+	shared    *sharedState // non-nil when policies live in a shared store
 }
 
 // New constructs a Server from the resolved config. The caller is
