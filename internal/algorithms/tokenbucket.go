@@ -11,7 +11,6 @@ package algorithms
 
 import (
 	"hash/fnv"
-	"math"
 	"sync"
 	"time"
 )
@@ -88,7 +87,11 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 	// Cap at capacity unconditionally, not only after a refill: when an
 	// operator lowers a policy's limit, a bucket checked again within the
 	// same instant must not keep (and spend) tokens above the new capacity.
-	b.tokens = math.Min(float64(policy.Limit), b.tokens)
+	// (A plain comparison rather than math.Min: this runs on every check and
+	// NaN/signed-zero handling is unnecessary — inputs are validated finite.)
+	if limit := float64(policy.Limit); b.tokens > limit {
+		b.tokens = limit
+	}
 
 	cost := float64(policy.Units())
 	allowed := b.tokens >= cost

@@ -7,8 +7,11 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT) -X $(PKG)/internal/version.BuildDate=$(BUILD_DATE)
 
-PROTOC_GEN_GO     := $(shell which protoc-gen-go 2>/dev/null)
-PROTOC_GEN_GO_GRPC := $(shell which protoc-gen-go-grpc 2>/dev/null)
+# Code-generation toolchain, pinned to the versions recorded in the headers of
+# api/proto/*.pb.go so regeneration is reproducible (byte-identical output for
+# an unchanged .proto). protoc itself must be v25.1 (libprotoc 25.1).
+PROTOC_GEN_GO_VERSION      := v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION := v1.6.2
 
 .PHONY: help
 help: ## Show this help
@@ -66,15 +69,13 @@ fmt: ## go fmt
 	@if command -v goimports >/dev/null 2>&1; then goimports -w .; fi
 
 .PHONY: proto
-proto: ## Generate gRPC/protobuf code from api/proto/*.proto
-	@if [ -z "$(PROTOC_GEN_GO)" ] || [ -z "$(PROTOC_GEN_GO_GRPC)" ]; then \
-		echo "Installing protoc plugins..."; \
-		go install google.golang.org/protobuf/cmd/protoc-gen-go@latest; \
-		go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest; \
-	fi
-	protoc --go_out=. --go_opt=module=$(PKG) \
-		--go-grpc_out=. --go-grpc_opt=module=$(PKG) \
-		api/proto/rategate.proto
+proto: ## Generate gRPC/protobuf code from api/proto/*.proto (pinned plugins; needs protoc 25.1)
+	$(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	$(GO) install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
+	protoc -I api/proto \
+		--go_out=api/proto --go_opt=paths=source_relative \
+		--go-grpc_out=api/proto --go-grpc_opt=paths=source_relative \
+		rategate.proto
 
 .PHONY: docker
 docker: ## Build docker image
