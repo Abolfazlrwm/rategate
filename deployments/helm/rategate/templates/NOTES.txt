@@ -1,0 +1,16 @@
+RateGate is starting in namespace {{ .Release.Namespace }}.
+
+REST:  http://{{ include "rategate.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.restPort }}
+gRPC:  {{ include "rategate.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.grpcPort }}
+
+Try it:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "rategate.fullname" . }} 8080:{{ .Values.service.restPort }}
+  curl -s -X POST localhost:8080/v1/check -H 'content-type: application/json' \
+    {{- if include "rategate.useSecret" . }} -H "x-api-key: $API_KEY" \{{ end }}
+    -d '{"key":"user:1","limit_name":"{{ with .Values.config.policies }}{{ (index . 0).name }}{{ else }}POLICY{{ end }}"}'
+{{- if not (include "rategate.useSecret" .) }}
+
+WARNING: no API keys are configured, so the check and admin APIs are
+unauthenticated (the admin API stays disabled). Set auth.apiKey and
+auth.adminApiKey, or auth.existingSecret.
+{{- end }}

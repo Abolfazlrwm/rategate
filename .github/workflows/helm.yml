@@ -1,0 +1,35 @@
+name: helm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    name: chart lint + kind e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v4
+
+      - name: helm lint
+        run: |
+          helm lint deployments/helm/rategate
+          helm lint deployments/helm/rategate --set auth.apiKey=x --set autoscaling.enabled=true --set serviceMonitor.enabled=true
+
+      - name: Validate rendered manifests (kubeconform)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          helm template rg deployments/helm/rategate --set auth.apiKey=x --set autoscaling.enabled=true \
+            | ./kubeconform -strict -summary -kubernetes-version 1.30.0
+
+      - uses: helm/kind-action@v1
+
+      - name: Install the chart and test it end to end
+        run: bash scripts/helm-e2e.sh

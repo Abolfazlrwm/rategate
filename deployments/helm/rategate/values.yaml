@@ -1,0 +1,117 @@
+# Default values for the rategate chart.
+
+replicaCount: 3
+
+image:
+  repository: ghcr.io/abolfazlrwm/rategate
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Credentials. Either reference an existing Secret (keys: api-key,
+# admin-api-key, and optionally redis-password) or set the values below and
+# the chart creates one. Leaving both keys empty disables authentication,
+# which is only appropriate on an isolated network.
+auth:
+  existingSecret: ""
+  apiKey: ""
+  adminApiKey: ""
+  redisPassword: ""
+
+# Rendered verbatim into /etc/rategate/rategate.yaml. Any key from
+# config.example.yaml can be set here. Ports are taken from `ports` below.
+#
+# Policy edits are applied without restarting pods: the server polls the
+# file (server.config_poll_interval). Changes to any other section roll the
+# Deployment, because they are read only at startup.
+config:
+  server:
+    # Clients must reference a policy by name instead of sending their own
+    # limit. Set to false only if every caller is trusted.
+    require_named_policies: true
+    shutdown_delay: 5s
+    shutdown_timeout: 15s
+    config_poll_interval: 15s
+  store:
+    backend: redis
+    default_algorithm: tokenbucket
+  redis:
+    addr: redis-master:6379
+    prefix: rategate
+  observability:
+    metrics_enabled: true
+    tracing_enabled: false
+  log:
+    level: info
+    format: json
+  policies:
+    - name: default
+      algorithm: tokenbucket
+      limit: 100
+      refill_per_second: 10
+
+ports:
+  rest: 8080
+  grpc: 9090
+
+service:
+  type: ClusterIP
+  restPort: 80
+  grpcPort: 9090
+  annotations: {}
+
+# Must exceed config.server.shutdown_delay + shutdown_timeout.
+terminationGracePeriodSeconds: 30
+
+podAnnotations: {}
+podLabels: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Spread replicas across nodes when possible.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: false
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# Requires the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}

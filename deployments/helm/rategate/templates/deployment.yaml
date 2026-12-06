@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "rategate.fullname" . }}
+  labels:
+    {{- include "rategate.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "rategate.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      annotations:
+        # Roll pods only for settings read at startup; policy edits are
+        # picked up live by config polling.
+        checksum/config: {{ omit .Values.config "policies" | toYaml | sha256sum }}
+        checksum/ports: {{ .Values.ports | toYaml | sha256sum | trunc 16 }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "rategate.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: rategate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--config", "/etc/rategate/rategate.yaml"]
+          {{- if include "rategate.useSecret" . }}
+          env:
+            - name: RATEGATE_SERVER_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "rategate.secretName" . }}, key: api-key, optional: true}
+            - name: RATEGATE_SERVER_ADMIN_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "rategate.secretName" . }}, key: admin-api-key, optional: true}
+            - name: RATEGATE_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "rategate.secretName" . }}, key: redis-password, optional: true}
+          {{- end }}
+          ports:
+            - name: rest
+              containerPort: {{ .Values.ports.rest }}
+              protocol: TCP
+            - name: grpc
+              containerPort: {{ .Values.ports.grpc }}
+              protocol: TCP
+          readinessProbe:
+            httpGet: {path: /readyz, port: rest}
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: rest}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            # Mount the directory, not a subPath: subPath mounts never see
+            # ConfigMap updates, which would disable live policy reload.
+            - name: config
+              mountPath: /etc/rategate
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "rategate.fullname" . }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        - {{ toYaml . | nindent 10 | trim }}
+          labelSelector:
+            matchLabels:
+              {{- include "rategate.selectorLabels" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
