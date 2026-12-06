@@ -18,8 +18,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,7 +35,12 @@ import (
 // KEYS[1] = the bucket hash key
 // ARGV    = [capacity, refill_per_second (as string), now_ms]
 //
-// Returns: {allowed (0/1), remaining (int), retry_after_ms (int)}
+// Returns: {allowed (0/1), tokens (number-string, fractional), retry_after_ms}
+//
+// The fractional token count (rather than a floored "remaining") lets the Go
+// side compute an exact ResetAt, the same way the in-memory bucket does.
+// Numbers are returned as strings and parsed with strconv.ParseFloat because
+// Lua's tostring switches to exponent notation for large values ("1e+15").
 //
 // The script is atomic because Redis executes EVAL single-threaded.
 var tokenBucketScript = redis.NewScript(`
@@ -53,14 +59,16 @@ if tokens == nil then
   last   = now_ms
 end
 
--- Refill: elapsed in seconds, capped at capacity.
+-- Refill: elapsed in seconds.
 local elapsed_ms = now_ms - last
 if elapsed_ms > 0 then
   local elapsed_sec = elapsed_ms / 1000.0
   tokens = tokens + elapsed_sec * refill
-  if tokens > capacity then tokens = capacity end
   last = now_ms
 end
+-- Cap at capacity unconditionally: this also clamps a bucket whose policy
+-- limit was lowered since the state was written (even with no time elapsed).
+if tokens > capacity then tokens = capacity end
 
 local allowed = 0
 local retry_after_ms = 0
@@ -80,7 +88,7 @@ redis.call('HMSET', key, 'tokens', tostring(tokens), 'last', tostring(last))
 local ttl_sec = math.ceil(capacity / refill) + 60
 redis.call('EXPIRE', key, ttl_sec)
 
-return {allowed, tostring(math.floor(tokens)), tostring(retry_after_ms)}
+return {allowed, tostring(tokens), tostring(retry_after_ms)}
 `)
 
 // slidingWindowScript implements an atomic exact sliding-window check in Lua.
@@ -234,75 +242,78 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 	}
 }
 
-// parseTokenBucketResult converts the Lua return array into a Decision.
-func parseTokenBucketResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
+// luaNumber parses one element of a Lua reply. Redis converts Lua integers
+// to int64 and strings stay strings; we return numbers as strings from the
+// scripts so fractional and large values survive intact.
+func luaNumber(v any) (float64, error) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), nil
+	case string:
+		f, err := strconv.ParseFloat(x, 64)
+		if err != nil {
+			return 0, fmt.Errorf("bad numeric reply %q: %w", x, err)
+		}
+		return f, nil
+	default:
+		return 0, fmt.Errorf("unexpected reply element type %T", v)
+	}
+}
+
+// parseLuaReply decodes the {allowed, value, retry_after_ms} triple both
+// scripts return.
+func parseLuaReply(res any, script string) (allowed bool, value float64, retry time.Duration, err error) {
 	arr, ok := res.([]any)
 	if !ok || len(arr) < 3 {
-		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, errors.New("redis tokenbucket: malformed result")
+		return false, 0, 0, fmt.Errorf("redis %s: malformed result", script)
 	}
-	allowedIface := arr[0]
-	remainingStr, _ := arr[1].(string)
-	retryStr, _ := arr[2].(string)
-
-	allowed := false
-	switch v := allowedIface.(type) {
-	case int64:
-		allowed = v == 1
-	case string:
-		allowed = v == "1"
+	nums := [3]float64{}
+	for i := range nums {
+		if nums[i], err = luaNumber(arr[i]); err != nil {
+			return false, 0, 0, fmt.Errorf("redis %s: %w", script, err)
+		}
 	}
+	return nums[0] == 1, nums[1], time.Duration(nums[2] * float64(time.Millisecond)), nil
+}
 
-	var remaining int64
-	_, _ = fmt.Sscanf(remainingStr, "%d", &remaining)
-	var retryMs int64
-	_, _ = fmt.Sscanf(retryStr, "%d", &retryMs)
-
+// parseTokenBucketResult converts the Lua return array into a Decision.
+func parseTokenBucketResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
+	allowed, tokens, retry, err := parseLuaReply(res, "tokenbucket")
+	if err != nil {
+		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, err
+	}
+	tokens = math.Max(0, math.Min(tokens, float64(policy.Limit)))
+	// ResetAt: when the bucket is full again from its current level, exactly
+	// as the in-memory TokenBucket computes it.
+	secondsToFull := (float64(policy.Limit) - tokens) / policy.RefillPerSecond
 	d := algorithms.Decision{
 		Allowed:   allowed,
-		Remaining: remaining,
+		Remaining: int64(math.Floor(tokens)),
 		Limit:     policy.Limit,
-		ResetAt:   now.Add(time.Duration(float64(policy.Limit)/policy.RefillPerSecond) * time.Second),
+		ResetAt:   now.Add(time.Duration(secondsToFull * float64(time.Second))),
 	}
-	if !allowed && retryMs > 0 {
-		d.RetryAfter = time.Duration(retryMs) * time.Millisecond
+	if !allowed && retry > 0 {
+		d.RetryAfter = retry
 	}
 	return d, nil
 }
 
 // parseSlidingWindowResult converts the Lua return array into a Decision.
 func parseSlidingWindowResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
-	arr, ok := res.([]any)
-	if !ok || len(arr) < 3 {
-		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, errors.New("redis slidingwindow: malformed result")
+	allowed, remaining, retry, err := parseLuaReply(res, "slidingwindow")
+	if err != nil {
+		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, err
 	}
-	allowedIface := arr[0]
-	remainingStr, _ := arr[1].(string)
-	retryStr, _ := arr[2].(string)
-
-	allowed := false
-	switch v := allowedIface.(type) {
-	case int64:
-		allowed = v == 1
-	case string:
-		allowed = v == "1"
-	}
-
-	var remaining int64
-	_, _ = fmt.Sscanf(remainingStr, "%d", &remaining)
-	if remaining < 0 {
-		remaining = 0
-	}
-	var retryMs int64
-	_, _ = fmt.Sscanf(retryStr, "%d", &retryMs)
-
 	d := algorithms.Decision{
-		Allowed:   allowed,
-		Remaining: remaining,
+		Allowed: allowed,
+		// remaining can be negative when the limit was lowered below the
+		// number of events already in the window.
+		Remaining: int64(math.Max(0, remaining)),
 		Limit:     policy.Limit,
 		ResetAt:   now.Add(policy.Window),
 	}
-	if !allowed && retryMs > 0 {
-		d.RetryAfter = time.Duration(retryMs) * time.Millisecond
+	if !allowed && retry > 0 {
+		d.RetryAfter = retry
 	}
 	return d, nil
 }

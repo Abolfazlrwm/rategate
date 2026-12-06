@@ -108,7 +108,31 @@ func (s *SlidingWindow) Check(key string, policy Policy, now time.Time) (Decisio
 	if s.approximate {
 		return s.checkApprox(st, policy, now)
 	}
+	if want := swBucketDur(policy.Window, s.granularity); st.bucketDur != want {
+		st.rebucket(want, now)
+	}
 	return s.checkExact(st, policy, now)
+}
+
+// rebucket re-slices an exact-mode ring for a new bucket duration. The ring's
+// geometry is derived from the policy window when the key is first seen; if
+// an operator later changes the window, the old bucket width would make the
+// ring cover the wrong span and expire (or alias) events incorrectly.
+//
+// Events already counted are carried into the current bucket. That is
+// deliberately conservative: they stay in the window for up to one full new
+// window, so a policy change can briefly over-deny but never over-admit.
+func (st *swState) rebucket(bucketDur time.Duration, now time.Time) {
+	var carried int64
+	for i := range st.buckets {
+		carried += st.buckets[i].count
+		st.buckets[i] = swBucket{}
+	}
+	st.bucketDur = bucketDur
+	if carried > 0 {
+		idx := int((now.UnixNano() / int64(bucketDur)) % int64(st.granularity))
+		st.buckets[idx] = swBucket{start: now.Truncate(bucketDur), count: carried}
+	}
 }
 
 // checkExact expires stale buckets, sums the surviving counts, and admits
@@ -254,15 +278,20 @@ func (s *SlidingWindow) checkApprox(st *swState, policy Policy, now time.Time) (
 	return d, nil
 }
 
-// newSWState initializes a per-key state.
-func newSWState(granularity int, window time.Duration, now time.Time, approx bool) *swState {
+// swBucketDur is the width of one ring bucket for a window/granularity pair.
+func swBucketDur(window time.Duration, granularity int) time.Duration {
 	bucketDur := window / time.Duration(granularity)
 	if bucketDur <= 0 {
 		bucketDur = time.Millisecond
 	}
+	return bucketDur
+}
+
+// newSWState initializes a per-key state.
+func newSWState(granularity int, window time.Duration, now time.Time, approx bool) *swState {
 	st := &swState{
 		granularity: granularity,
-		bucketDur:   bucketDur,
+		bucketDur:   swBucketDur(window, granularity),
 		buckets:     make([]swBucket, granularity),
 		lastRotate:  now,
 	}

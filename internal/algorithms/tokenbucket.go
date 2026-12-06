@@ -78,14 +78,17 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 		shard.buckets[key] = b
 	}
 
-	// Lazy refill: add tokens proportional to elapsed time since lastFill,
-	// capped at capacity. Use sub-second precision.
+	// Lazy refill: add tokens proportional to elapsed time since lastFill.
+	// Use sub-second precision.
 	elapsed := now.Sub(b.lastFill).Seconds()
 	if elapsed > 0 {
-		refill := elapsed * policy.RefillPerSecond
-		b.tokens = math.Min(float64(policy.Limit), b.tokens+refill)
+		b.tokens += elapsed * policy.RefillPerSecond
 		b.lastFill = now
 	}
+	// Cap at capacity unconditionally, not only after a refill: when an
+	// operator lowers a policy's limit, a bucket checked again within the
+	// same instant must not keep (and spend) tokens above the new capacity.
+	b.tokens = math.Min(float64(policy.Limit), b.tokens)
 
 	allowed := b.tokens >= 1.0
 	if allowed {
