@@ -51,9 +51,17 @@ func RecoveryStreamInterceptor(logger *slog.Logger) grpc.StreamServerInterceptor
 // ServerOptions returns the interceptor chain every RateGate gRPC server
 // should be built with: panic recovery (outermost), then API-key auth. main
 // and tests share it so the production wiring is what gets tested.
+//
+// With tracing enabled a tracing interceptor sits between the two, so that
+// rejected (unauthenticated) calls are traced too.
 func (s *Server) ServerOptions() []grpc.ServerOption {
+	unary := []grpc.UnaryServerInterceptor{RecoveryUnaryInterceptor(s.logger)}
+	if s.tracingEnabled() {
+		unary = append(unary, TracingUnaryInterceptor())
+	}
+	unary = append(unary, s.AuthUnaryInterceptor())
 	return []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(RecoveryUnaryInterceptor(s.logger), s.AuthUnaryInterceptor()),
+		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(RecoveryStreamInterceptor(s.logger)),
 	}
 }

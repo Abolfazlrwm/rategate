@@ -262,10 +262,20 @@ func (p PolicyConfig) Validate() error {
 
 // ObservabilityConfig toggles metrics/tracing.
 type ObservabilityConfig struct {
-	MetricsEnabled bool   `mapstructure:"metrics_enabled"`
+	// MetricsEnabled exposes Prometheus metrics at GET /metrics. When false
+	// the route is not registered and no metrics are recorded.
+	MetricsEnabled bool `mapstructure:"metrics_enabled"`
+
+	// TracingEnabled turns on OpenTelemetry tracing: spans for every check
+	// and admin call, exported over OTLP/gRPC to OTLPEndpoint, with W3C
+	// traceparent propagation on both transports. Requires OTLPEndpoint.
 	TracingEnabled bool   `mapstructure:"tracing_enabled"`
 	OTLPEndpoint   string `mapstructure:"otlp_endpoint"`
 	ServiceName    string `mapstructure:"service_name"`
+
+	// TraceSampleRatio is the fraction of root traces sampled, in [0, 1].
+	// Requests carrying a sampled traceparent are always recorded.
+	TraceSampleRatio float64 `mapstructure:"trace_sample_ratio"`
 }
 
 // LogConfig controls structured logging.
@@ -326,6 +336,7 @@ func New() *viper.Viper {
 	v.SetDefault("observability.tracing_enabled", DefaultTracingEnabled)
 	v.SetDefault("observability.otlp_endpoint", "")
 	v.SetDefault("observability.service_name", "rategate")
+	v.SetDefault("observability.trace_sample_ratio", 0.1)
 
 	v.SetDefault("log.level", DefaultLogLevel)
 	v.SetDefault("log.format", "json")
@@ -374,7 +385,21 @@ func (c *Config) Validate() error {
 	if err := c.validateServer(); err != nil {
 		return err
 	}
+	if err := c.validateObservability(); err != nil {
+		return err
+	}
 	return c.validatePolicies()
+}
+
+func (c *Config) validateObservability() error {
+	o := c.Observability
+	if o.TracingEnabled && o.OTLPEndpoint == "" {
+		return fmt.Errorf("observability.tracing_enabled=true requires observability.otlp_endpoint")
+	}
+	if o.TraceSampleRatio < 0 || o.TraceSampleRatio > 1 || math.IsNaN(o.TraceSampleRatio) {
+		return fmt.Errorf("observability.trace_sample_ratio must be within [0, 1], got %v", o.TraceSampleRatio)
+	}
+	return nil
 }
 
 func (c *Config) validateStore() error {

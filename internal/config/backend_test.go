@@ -83,6 +83,23 @@ func TestServerConfig_Effective(t *testing.T) {
 	}
 }
 
+func TestValidate_Observability(t *testing.T) {
+	c := validBase("memory")
+	c.Observability.TracingEnabled = true
+	if err := c.Validate(); err == nil {
+		t.Fatal("tracing without an endpoint must be rejected")
+	}
+	c.Observability.OTLPEndpoint = "collector:4317"
+	c.Observability.TraceSampleRatio = 0.5
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid tracing config rejected: %v", err)
+	}
+	c.Observability.TraceSampleRatio = 1.5
+	if err := c.Validate(); err == nil {
+		t.Fatal("sample ratio > 1 must be rejected")
+	}
+}
+
 func TestBackendSupports(t *testing.T) {
 	if !BackendSupports("memory", "adaptive") || BackendSupports("redis", "adaptive") || BackendSupports("nope", "tokenbucket") {
 		t.Fatal("BackendSupports matrix is wrong")

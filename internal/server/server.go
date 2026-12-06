@@ -182,7 +182,7 @@ func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 	return algo, policy, nil
 }
 
-// Check resolves the policy for a request and delegates to the store.
+// check resolves the policy for a request and delegates to the store.
 //
 // If req.PolicyName is non-empty, the named policy is looked up; otherwise
 // the inline req.Algorithm + req.Policy are used (algorithm defaults to the
@@ -191,7 +191,7 @@ func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 //
 // Errors wrap either [ErrInvalidArgument] (caller's fault, never failed open)
 // or [ErrStoreFailure] (backend fault, failed open when store.fail_open).
-func (s *Server) Check(ctx context.Context, req CheckRequest, now time.Time) (CheckResult, error) {
+func (s *Server) check(ctx context.Context, req CheckRequest, now time.Time) (CheckResult, error) {
 	start := time.Now()
 	algo, policy, err := s.resolve(req)
 	if err != nil {

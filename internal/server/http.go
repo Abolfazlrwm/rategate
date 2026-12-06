@@ -33,12 +33,14 @@ type promHTTPWrapper struct {
 
 // NewHTTPServer returns an HTTPServer. metricsHandler is the /metrics
 // handler bound to the server's private registry (created by
-// observability.NewMetrics).
+// observability.NewMetrics); nil disables the /metrics route
+// (observability.metrics_enabled=false).
 func NewHTTPServer(core *Server, metricsHandler http.Handler) *HTTPServer {
-	return &HTTPServer{
-		core:      core,
-		metricsNS: &promHTTPWrapper{handler: gin.WrapH(metricsHandler)},
+	h := &HTTPServer{core: core}
+	if metricsHandler != nil {
+		h.metricsNS = &promHTTPWrapper{handler: gin.WrapH(metricsHandler)}
 	}
+	return h
 }
 
 // checkRequest is the JSON body for POST /v1/check. It mirrors the gRPC
@@ -79,6 +81,9 @@ func (h *HTTPServer) Engine() *gin.Engine {
 	// per-route-group below so that the check and admin APIs can hold
 	// separate credentials.
 	r.Use(RecoveryMiddleware(h.core.logger))
+	if h.core.tracingEnabled() {
+		r.Use(TracingMiddleware())
+	}
 	r.Use(LoggingMiddleware(h.core.logger))
 	r.Use(BodyLimitMiddleware(h.core.cfg.Server.EffectiveMaxRequestBytes()))
 
@@ -87,7 +92,9 @@ func (h *HTTPServer) Engine() *gin.Engine {
 	// holding a credential.
 	r.GET("/healthz", h.handleHealthz)
 	r.GET("/readyz", h.handleReadyz)
-	r.GET("/metrics", h.metricsNS.handler)
+	if h.metricsNS != nil {
+		r.GET("/metrics", h.metricsNS.handler)
+	}
 
 	// /v1/check is gated by the shared client API key when configured.
 	if h.core.cfg.Server.APIKey != "" {

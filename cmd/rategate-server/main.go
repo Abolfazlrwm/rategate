@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
@@ -77,9 +78,21 @@ func run() error {
 	logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format)
 	logger.Info("starting rategate-server", "version", version.String(), "config", redactedSnapshot(cfg))
 
-	// Observability
-	metrics, reg := observability.NewMetrics()
-	tp, err := observability.InitTracing(context.Background(), cfg.Observability.OTLPEndpoint, cfg.Observability.ServiceName)
+	// Observability. Metrics and tracing are each honored only when enabled
+	// in config; disabled tracing installs a no-op provider.
+	var metrics *observability.Metrics
+	var metricsHandler http.Handler
+	if cfg.Observability.MetricsEnabled {
+		var reg *prometheus.Registry
+		metrics, reg = observability.NewMetrics()
+		metricsHandler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+	}
+	otlpEndpoint := ""
+	if cfg.Observability.TracingEnabled {
+		otlpEndpoint = cfg.Observability.OTLPEndpoint
+	}
+	tp, err := observability.InitTracingWithRatio(context.Background(), otlpEndpoint,
+		cfg.Observability.ServiceName, cfg.Observability.TraceSampleRatio)
 	if err != nil {
 		return fmt.Errorf("init tracing: %w", err)
 	}
@@ -131,8 +144,8 @@ func run() error {
 	grpcAdapter.RegisterServer(grpcSrv)
 	server.NewGRPCAdminServer(core).RegisterServer(grpcSrv)
 
-	// REST server (Gin) with the /metrics handler bound to our private registry.
-	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+	// REST server (Gin) with the /metrics handler bound to our private
+	// registry (nil when metrics are disabled).
 	restAdapter := server.NewHTTPServer(core, metricsHandler)
 	restAddr := fmt.Sprintf("%s:%d", cfg.Server.RESTHost, cfg.Server.RESTPort)
 	restSrv := &http.Server{

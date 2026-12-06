@@ -27,11 +27,23 @@ type TracerProvider struct {
 	tp *sdktrace.TracerProvider
 }
 
-// InitTracing configures the global TracerProvider. When endpoint is empty,
-// tracing is disabled (no-op provider) and the returned Shutdown is a no-op.
+// DefaultTraceSampleRatio is the fraction of new (root) traces sampled.
+const DefaultTraceSampleRatio = 0.1
+
+// InitTracing configures the global TracerProvider with the default sample
+// ratio. When endpoint is empty, tracing is disabled (no-op provider) and the
+// returned Shutdown is a no-op.
 //
 // serviceName is attached as the OTel resource attribute service.name.
 func InitTracing(ctx context.Context, endpoint, serviceName string) (*TracerProvider, error) {
+	return InitTracingWithRatio(ctx, endpoint, serviceName, DefaultTraceSampleRatio)
+}
+
+// InitTracingWithRatio is InitTracing with an explicit sample ratio in
+// [0, 1] for root traces. Requests that arrive with a sampled W3C
+// traceparent are always recorded (parent-based sampling), so RateGate spans
+// join the caller's trace instead of leaving gaps in it.
+func InitTracingWithRatio(ctx context.Context, endpoint, serviceName string, ratio float64) (*TracerProvider, error) {
 	if endpoint == "" {
 		// No-op provider: instrumentation calls become cheap and discard spans.
 		tp := noop.NewTracerProvider()
@@ -47,10 +59,12 @@ func InitTracing(ctx context.Context, endpoint, serviceName string) (*TracerProv
 		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
 	}
 
+	// The service-name resource is schemaless on purpose: pinning a semconv
+	// schema URL here conflicts with whatever schema the SDK's default
+	// resource uses (v1.26.0 vs the SDK's newer one made resource.Merge fail,
+	// so the server refused to start whenever an OTLP endpoint was set).
 	res, err := resource.Merge(resource.Default(),
-		resource.NewWithAttributes(semconv.SchemaURL,
-			semconv.ServiceName(serviceName),
-		))
+		resource.NewSchemaless(semconv.ServiceName(serviceName)))
 	if err != nil {
 		return nil, fmt.Errorf("build trace resource: %w", err)
 	}
@@ -58,7 +72,7 @@ func InitTracing(ctx context.Context, endpoint, serviceName string) (*TracerProv
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exp),
 		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.TraceIDRatioBased(0.1)), // 10% sampling
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
 	)
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
