@@ -114,6 +114,7 @@ func TestAPIKeyMatches(t *testing.T) {
 		{"secre", "secret", false},
 		{"secret2", "secret", false},
 		{"Secret", "secret", false},
+		{"secret", "", false}, // an empty configured key never matches
 	}
 	for _, c := range cases {
 		if apiKeyMatches(c.got, c.want) != c.ok {
