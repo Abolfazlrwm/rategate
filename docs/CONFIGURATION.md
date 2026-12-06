@@ -52,6 +52,11 @@ replace `.` with `_`, then prefix with `RATEGATE_`.
 | `observability.metrics_enabled` | `RATEGATE_OBSERVABILITY_METRICS_ENABLED` |
 | `observability.tracing_enabled` | `RATEGATE_OBSERVABILITY_TRACING_ENABLED` |
 | `observability.otlp_endpoint` | `RATEGATE_OBSERVABILITY_OTLP_ENDPOINT` |
+| `observability.trace_sample_ratio` | `RATEGATE_OBSERVABILITY_TRACE_SAMPLE_RATIO` |
+| `server.require_named_policies` | `RATEGATE_SERVER_REQUIRE_NAMED_POLICIES` |
+| `server.max_key_length` | `RATEGATE_SERVER_MAX_KEY_LENGTH` |
+| `server.max_request_bytes` | `RATEGATE_SERVER_MAX_REQUEST_BYTES` |
+| `server.idle_timeout` | `RATEGATE_SERVER_IDLE_TIMEOUT` |
 | `log.level` | `RATEGATE_LOG_LEVEL` |
 | `log.format` | `RATEGATE_LOG_FORMAT` |
 
@@ -74,11 +79,22 @@ gRPC and REST listen addresses, timeouts, and auth.
 | `rest_host` / `rest_port` | `0.0.0.0:8080` | REST + admin listener |
 | `api_key` | `""` (disabled) | if set, required on `/v1/check` and gRPC `CheckRateLimit` |
 | `admin_api_key` | `""` → falls back to `api_key` | credential for `/v1/admin/*` and gRPC `AdminService` |
-| `read_timeout` / `write_timeout` | `5s` | HTTP server timeouts |
+| `read_timeout` / `write_timeout` | `5s` | HTTP server timeouts (`read_timeout` also bounds header reads; `0` falls back to 5s for headers) |
+| `idle_timeout` | `60s` | idle keep-alive REST connections are closed after this |
+| `require_named_policies` | `false` | reject check requests without `limit_name` (clients cannot choose their own limits) |
+| `max_key_length` | `1024` | maximum rate-limit key size in bytes; longer keys get 400 / `InvalidArgument` |
+| `max_request_bytes` | `65536` | cap on REST request bodies (413) and inbound gRPC messages |
+| `trusted_proxies` | `[]` | proxy IPs/CIDRs whose `X-Forwarded-For` is believed for the logged `client_ip`; empty trusts none |
 
 **Auth is strongly recommended in production.** Leave both empty only for a
 local dev instance bound to loopback. A distinct `admin_api_key` is recommended
 so a leaked check-key cannot mutate policies. See [Security](../SECURITY.md).
+
+**Inline vs named policies.** By default a check may carry its own
+`algorithm` / `limit` / `refill_per_second` / `window_ms`, which means the
+*client* chooses its limit — fine for trusted internal callers. When check
+clients are not fully trusted, set `require_named_policies: true` so limits
+are owned by operators (config file or admin API).
 
 ### `store`
 
@@ -90,7 +106,7 @@ The core rate-limiting engine: backend, default algorithm, and in-memory tuning.
 | `default_algorithm` | `tokenbucket` | `tokenbucket` \| `slidingwindow` \| `adaptive` |
 | `memory_shards` | `256` | shard count for the in-memory token-bucket map |
 | `memory_sw_shards` | `256` | shards for the sliding-window map |
-| `memory_sw_granularity` | `60` | sliding-window bucket granularity (seconds) |
+| `memory_sw_granularity` | `60` | number of sub-buckets each sliding window is divided into (higher = smoother boundary, more memory) |
 | `memory_sw_approximate` | `false` | use the approximate sliding-window variant |
 | `memory_adaptive_shards` | `256` | shards for the adaptive (AIMD) limiter |
 | `memory_sweep_interval` | `1m` | janitor period for evicting idle key state |
@@ -159,10 +175,11 @@ Runtime changes are **not** persisted to the file; reload to reseed.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `metrics_enabled` | `true` | Prometheus metrics at `GET /metrics` |
-| `tracing_enabled` | `false` | OTLP trace export |
-| `otlp_endpoint` | `""` | e.g. `otel-collector:4317` |
+| `metrics_enabled` | `true` | Prometheus metrics at `GET /metrics`; `false` removes the route and stops recording |
+| `tracing_enabled` | `false` | OpenTelemetry tracing (server spans + `rategate.Check` spans, W3C propagation); requires `otlp_endpoint` |
+| `otlp_endpoint` | `""` | OTLP/gRPC collector, e.g. `otel-collector:4317` |
 | `service_name` | `rategate` | service name on exported spans |
+| `trace_sample_ratio` | `0.1` | fraction of root traces sampled, in `[0, 1]`; requests with a sampled `traceparent` are always recorded |
 
 ### `log`
 
@@ -181,11 +198,15 @@ Runtime changes are **not** persisted to the file; reload to reseed.
 
 ### Adaptive (AIMD) tuning
 
-The adaptive limiter holds a floor (`limit`) and grows toward `limit *
-memory_adaptive_max_factor` when traffic is healthy (multiplicative increase),
-backing off quickly on errors (multiplicative decrease). The `window` is the
-AIMD sampling window. It is in-memory only because it tracks per-key recent
-error rates in process memory.
+The adaptive limiter holds a floor (`limit`) and an effective limit that lives
+in `[limit, limit * memory_adaptive_max_factor]`. At the end of each sampling
+`window` it compares that window's demand (admitted + rejected units) with the
+previous window's: rising demand grows the effective limit *additively*
+(by `max(1, limit/4)`), falling demand retracts it *multiplicatively* (halving,
+never below the floor). The signal is demand trend, not downstream errors or
+latency — see [ADR-0004](adr/0004-adaptive-aimd-limiter.md). It is in-memory
+only; configuring an `adaptive` policy or default with a Redis backend is
+rejected at startup.
 
 ## Runtime policy management
 
@@ -199,6 +220,7 @@ Policies can be managed at runtime through the REST admin API (requires
 | `GET` | `/v1/admin/policies/:name` | read one policy |
 | `PUT` | `/v1/admin/policies/:name` | update a policy |
 | `DELETE` | `/v1/admin/policies/:name` | delete a policy |
+| `POST` | `/v1/admin/keys/reset` | clear one key's limiter state (body `{"key", "algorithm"}`) |
 
 Runtime changes take effect immediately without a restart, but are **not**
 written back to the config file. To make a runtime change permanent, mirror it
@@ -215,3 +237,13 @@ RATEGATE_STORE_BACKEND=redis RATEGATE_REDIS_ADDR=redis:6379 rategate-server
 
 The server logs the resolved backend, algorithm, and listener addresses at
 startup. If a key is invalid, startup fails fast with a clear message.
+Validation runs again after command-line flags are applied, and rejects in
+particular:
+
+- an algorithm (policy or `store.default_algorithm`) the backend cannot
+  evaluate — `adaptive` with `redis` / `redis-cluster`;
+- duplicate policy names;
+- `redis-cluster` without `cluster.addrs`;
+- negative timeouts or limits, malformed `trusted_proxies` entries;
+- `tracing_enabled` without `otlp_endpoint`, or a `trace_sample_ratio`
+  outside `[0, 1]`.

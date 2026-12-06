@@ -79,7 +79,8 @@ correct, fast option you can run yourself:
   `/readyz` for Kubernetes.
 - **Hardened.** 100% test coverage on `internal/algorithms` and
   `internal/store` (enforced in CI), race detector green, `golangci-lint`
-  strict, no unrecovered panics in request paths.
+  strict, panic recovery on both transports, constant-time API-key checks,
+  and invalid input is always rejected (never failed open).
 
 ## How it compares
 
@@ -104,7 +105,9 @@ correct, fast option you can run yourself:
 - 🚪 **Three real algorithms** — token bucket, sliding window (exact + approximate ring), and adaptive AIMD, all on BigInt nanoseconds with lazy refill.
 - 🧱 **Three stores** — in-process memory (sharded mutex), single-node Redis, and Redis Cluster, all behind one `Store.Check` contract.
 - 🛰️ **Two transports** — gRPC (`CheckRateLimit`) and REST (`/v1/check`), plus a thread-safe admin API for policy CRUD at runtime.
-- 🔌 **Drop-in middleware** — `GinMiddleware` and `StdlibMiddleware`, plus a Go client SDK (HTTP + gRPC).
+- 🔌 **Drop-in middleware** — `GinMiddleware` and `StdlibMiddleware`, plus a Go client SDK (HTTP + gRPC, with API-key and TLS options).
+- ⚖️ **Weighted checks** — an optional `cost` lets one check consume N units (bulk writes, batch jobs, LLM tokens).
+- 🛠️ **Operator controls** — runtime policy CRUD, per-key state reset (`POST /v1/admin/keys/reset`), and `require_named_policies` so clients cannot pick their own limits.
 - 📊 **Observable by default** — Prometheus `/metrics`, OpenTelemetry traces, structured `slog` logs, `X-RateLimit-*` headers on every response.
 - 🐳 **One-command deploys** — multi-arch distroless GHCR image, Kubernetes manifests, docker-compose with Redis + Prometheus.
 - 🧪 **Verified in CI** — race detector, 100% coverage on core packages, `golangci-lint` strict, per-PR `benchstat` diffs.
@@ -191,9 +194,11 @@ A sample config file with named policies lives at
 **Before exposing the server:** set both `server.api_key` and
 `server.admin_api_key` to distinct, strong secrets. An empty `api_key`
 disables authentication on check requests; an empty `admin_api_key`
-falls back to `api_key`. The `/metrics`, `/healthz` and `/readyz`
-endpoints are intentionally unauthenticated, so restrict metrics at the
-network layer to your Prometheus scraper.
+falls back to `api_key`. If check clients are not fully trusted, also set
+`server.require_named_policies: true` — otherwise a client can send its own
+inline `limit`. The `/metrics`, `/healthz` and `/readyz` endpoints are
+intentionally unauthenticated, so restrict metrics at the network layer to
+your Prometheus scraper.
 
 ## Use as a Gin middleware
 
@@ -214,6 +219,7 @@ func main() {
         Algorithm:  "tokenbucket",
         Limit:      100,
         Refill:     10,        // 10 tokens/sec, burst 100
+        // CostFunc: func(req *http.Request) int64 { return batchSize(req) }, // weighted requests
         // FailClosed: false    -> if rategate is down, allow traffic (default)
     }))
     r.GET("/api/...", handler)
@@ -223,27 +229,30 @@ func main() {
 
 Responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and
 `X-RateLimit-Reset` headers; denied requests get `429` with `Retry-After`.
+Without a `KeyFunc`, requests are keyed by client IP (`middleware.ClientIPKey`,
+port stripped); behind a reverse proxy, supply a `KeyFunc` that reads the
+client address your proxy sets.
 
 See [`examples/`](examples/) for the Gin middleware, a standalone embedded
 server, and the client SDK in action.
 
 ## Feature matrix
 
-| | v0.1.0 | v0.2.0 (Phase 2) | v0.2.1 (Phase 3 hardening) | v0.2.2 (correctness) |
-| --- | --- | --- | --- | --- |
-| Algorithms | token bucket, sliding window (exact + approximate) | adaptive (AIMD, demand-aware) | — |
-| Stores | in-memory (sharded mutex), Redis (atomic Lua) | Redis Cluster (single-key Lua reuse) | — |
-| Transports | gRPC, REST (Gin) | admin REST + gRPC (policy CRUD) | gRPC reflection, keepalive enforcement |
-| Middleware | Gin, stdlib `net/http` | — | — |
-| Client SDK | Go (HTTP + gRPC) | — | — |
-| Observability | Prometheus, OpenTelemetry, slog | policy-count + admin-op metrics | — |
-| Auth | API key (header) | — | separate admin API key, per-method gRPC auth interceptor |
-| Resilience | — | — | configurable fail-open / fail-closed on store errors |
-| Deployment | Docker (distroless, non-root), K8s manifests | — | multi-arch GHCR image, `--version` flag |
-| Policy config | YAML + env | runtime admin REST + gRPC API | — |
-| Correctness & SDK | — | — | — | active-key eviction fixed; HTTP 429 responses retain retry metadata |
+| | v0.1.0 | v0.2.0 (Phase 2) | v0.2.1 (Phase 3 hardening) | v0.2.2 (correctness) | v0.3.0 (audit) |
+| --- | --- | --- | --- | --- | --- |
+| Algorithms | token bucket, sliding window (exact + approximate) | adaptive (AIMD, demand-aware) | — | — | weighted checks (`cost`) |
+| Stores | in-memory (sharded mutex), Redis (atomic Lua) | Redis Cluster (single-key Lua reuse) | — | — | per-key reset; backend-aware validation |
+| Transports | gRPC, REST (Gin) | admin REST + gRPC (policy CRUD) | gRPC reflection, keepalive enforcement | — | gRPC panic recovery; body/message size caps |
+| Middleware | Gin, stdlib `net/http` | — | — | — | denials enforced with the HTTP SDK; client-IP default key; `CostFunc` |
+| Client SDK | Go (HTTP + gRPC) | — | — | HTTP 429 responses retain retry metadata | gRPC API key / TLS / timeout options |
+| Observability | Prometheus, slog | policy-count + admin-op metrics | — | — | working OpenTelemetry tracing (W3C propagation); config toggles honored |
+| Auth | API key (header) | — | separate admin API key, per-method gRPC auth interceptor | — | constant-time key checks; `require_named_policies` |
+| Resilience | — | — | configurable fail-open / fail-closed on store errors | — | invalid input never failed open |
+| Deployment | Docker (distroless, non-root), K8s manifests | — | multi-arch GHCR image, `--version` flag | — | — |
+| Policy config | YAML + env | runtime admin REST + gRPC API | — | — | — |
+| Correctness | — | — | — | active-key eviction fixed | Redis `ResetAt`, limit decreases, window changes |
 
-> **Planned for v0.3.0:** per-tenant quotas, gRPC streaming of live decisions,
+> **Planned for v0.4.0:** per-tenant quotas, gRPC streaming of live decisions,
 > congestion-response adaptive limiting, Echo/Fiber middleware, a Python SDK,
 > HCL policy config, and a WASM Envoy filter.
 
@@ -284,9 +293,9 @@ make test-cover    # coverage report; algorithms + store must be 100%
 make proto     # regenerate gRPC code from api/proto/rategate.proto
 ```
 
-Requirements: Go 1.26+, `protoc` + `protoc-gen-go` + `protoc-gen-go-grpc`
-(only if you change the `.proto`), `golangci-lint` v2 (the Makefile installs it
-if missing).
+Requirements: Go 1.26+, `protoc` 25.1 (only if you change the `.proto`;
+`make proto` installs the pinned `protoc-gen-go` / `protoc-gen-go-grpc`),
+`golangci-lint` v2 (the Makefile installs it if missing).
 
 ## Non-negotiable standards
 
@@ -306,12 +315,12 @@ These are enforced in CI and a PR cannot merge without them. See
 | **v0.1.0** | token bucket + sliding window + in-memory/Redis + gRPC/REST + SDK + middleware *(released 2025-11-12)* |
 | **v0.2.0** | Redis Cluster backend + adaptive (AIMD) limiter + admin REST + gRPC API + Go 1.26 |
 | **v0.2.1** | production hardening — fail-open, admin API key, gRPC auth/reflection/keepalive, admin metrics |
-| **v0.2.2** | correctness hardening — janitor preserves active limiter state; HTTP SDK retains 429 backoff metadata *(current `main`)* |
-| v0.3.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
+| **v0.2.2** | correctness hardening — janitor preserves active limiter state; HTTP SDK retains 429 backoff metadata |
+| **v0.3.0** | security & correctness audit (fail-open bypass, middleware enforcement, constant-time auth, gRPC recovery), weighted checks, admin key reset, working tracing *(current `main`)* |
+| v0.4.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
 | v1.0.0 | production-ready with SLAs |
 
-> **Note:** `main` now contains the full v0.1.0 + v0.2.0 + v0.2.1 + v0.2.2 hardening
-> surface. Version tags track which features are *blessed as stable* at each
+> **Note:** `main` now contains the full v0.1.0 through v0.3.0 surface. Version tags track which features are *blessed as stable* at each
 > release; until a tag is cut, the default branch is the source of truth.
 
 ## Docker image
