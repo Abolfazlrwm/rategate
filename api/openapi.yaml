@@ -1,0 +1,391 @@
+openapi: 3.1.0
+info:
+  title: RateGate REST API
+  version: 0.5.0
+  summary: Rate-limit checks and runtime policy management.
+  description: |
+    Every endpoint mirrors a gRPC method in `api/proto/rategate.proto`.
+
+    Authentication uses the `x-api-key` header: `server.api_key` for
+    `/v1/check`, `server.admin_api_key` (falling back to `server.api_key`)
+    for `/v1/admin/*`. Health and metrics endpoints are public.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: check
+  - name: admin
+  - name: operations
+
+paths:
+  /v1/check:
+    post:
+      tags: [check]
+      operationId: check
+      summary: Evaluate a rate limit
+      description: |
+        Consumes `cost` units (default 1) for `key` under a named policy
+        (`limit_name`) or inline parameters, atomically. A denied request
+        consumes nothing.
+      security:
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CheckRequest"}
+            examples:
+              named:
+                value: {key: "user:42", limit_name: "default"}
+              inline:
+                value: {key: "ip:10.0.0.1", algorithm: tokenbucket, limit: 100, refill_per_second: 10}
+              weighted:
+                value: {key: "tenant:acme:bulk", limit_name: "rows-per-minute", cost: 25}
+      responses:
+        "200":
+          description: Allowed.
+          headers:
+            X-RateLimit-Limit: {$ref: "#/components/headers/Limit"}
+            X-RateLimit-Remaining: {$ref: "#/components/headers/Remaining"}
+            X-RateLimit-Reset: {$ref: "#/components/headers/Reset"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CheckResponse"}
+        "429":
+          description: Denied. The body has the same shape as a 200.
+          headers:
+            Retry-After:
+              description: Whole seconds to wait before retrying (rounded up).
+              schema: {type: integer, minimum: 1}
+            X-RateLimit-Limit: {$ref: "#/components/headers/Limit"}
+            X-RateLimit-Remaining: {$ref: "#/components/headers/Remaining"}
+            X-RateLimit-Reset: {$ref: "#/components/headers/Reset"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CheckResponse"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "500": {$ref: "#/components/responses/StoreFailure"}
+
+  /v1/admin/policies:
+    get:
+      tags: [admin]
+      operationId: listPolicies
+      summary: List policies
+      security: [{apiKey: []}]
+      responses:
+        "200":
+          description: All policies, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items: {$ref: "#/components/schemas/Policy"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+    post:
+      tags: [admin]
+      operationId: createPolicy
+      summary: Create a policy
+      security: [{apiKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Policy"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: A policy with this name exists.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+
+  /v1/admin/policies/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [admin]
+      operationId: getPolicy
+      summary: Get a policy
+      security: [{apiKey: []}]
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+    put:
+      tags: [admin]
+      operationId: updatePolicy
+      summary: Replace a policy
+      description: The body's `name` must match the path (no renames).
+      security: [{apiKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Policy"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+    delete:
+      tags: [admin]
+      operationId: deletePolicy
+      summary: Delete a policy
+      security: [{apiKey: []}]
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+
+  /v1/admin/keys/reset:
+    post:
+      tags: [admin]
+      operationId: resetKey
+      summary: Clear one key's limiter state
+      description: |
+        The key's next check starts fresh. With no `algorithm`, the key is
+        reset under every algorithm the store implements. Idempotent.
+      security: [{apiKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: {type: string, minLength: 1}
+                algorithm: {$ref: "#/components/schemas/Algorithm"}
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [existed]
+                properties:
+                  existed:
+                    type: boolean
+                    description: Whether there was state to remove.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/StoreFailure"}
+        "501":
+          description: The store cannot reset keys.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/AdminUnavailable"}
+
+  /healthz:
+    get:
+      tags: [operations]
+      operationId: liveness
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: alive}
+                  started_at: {type: string, format: date-time}
+
+  /readyz:
+    get:
+      tags: [operations]
+      operationId: readiness
+      summary: Readiness
+      description: 503 while starting, draining, or when the store is unreachable.
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ready}
+        "503":
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: not ready}
+
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Absent when `observability.metrics_enabled` is false.
+      security: []
+      responses:
+        "200":
+          description: Prometheus text exposition format.
+          content:
+            text/plain:
+              schema: {type: string}
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+
+  headers:
+    Limit:
+      description: The applied limit.
+      schema: {type: integer}
+    Remaining:
+      description: Units left after this check.
+      schema: {type: integer, minimum: 0}
+    Reset:
+      description: Unix time (seconds) when the limit fully resets.
+      schema: {type: integer}
+
+  schemas:
+    Algorithm:
+      type: string
+      enum: [tokenbucket, slidingwindow, adaptive]
+      description: "`adaptive` is available with the memory store only."
+
+    CheckRequest:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: Rate-limit identity, e.g. `user:42`. The maximum is `server.max_key_length`.
+        limit_name:
+          type: string
+          description: A configured policy. Required when `server.require_named_policies` is on.
+        algorithm: {$ref: "#/components/schemas/Algorithm"}
+        limit:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Burst capacity (token bucket), events per window (sliding window) or floor (adaptive).
+        refill_per_second:
+          type: number
+          exclusiveMinimum: 0
+          description: Token bucket only.
+        window_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Sliding window and adaptive only.
+        cost:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Units to consume; 0 or absent means 1. Must not exceed the limit.
+
+    CheckResponse:
+      type: object
+      required: [allowed, remaining, limit, reset_at_unix_ms, retry_after_ms, algorithm]
+      properties:
+        allowed: {type: boolean}
+        remaining: {type: integer, format: int64, minimum: 0}
+        limit: {type: integer, format: int64}
+        reset_at_unix_ms: {type: integer, format: int64}
+        retry_after_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 when allowed.
+        algorithm: {$ref: "#/components/schemas/Algorithm"}
+
+    Policy:
+      type: object
+      required: [name, algorithm, limit]
+      properties:
+        name: {type: string, minLength: 1}
+        algorithm: {$ref: "#/components/schemas/Algorithm"}
+        limit: {type: integer, format: int64, minimum: 1}
+        refill_per_second:
+          type: number
+          description: Required (> 0) for tokenbucket.
+        window_ms:
+          type: integer
+          format: int64
+          description: Required (> 0) for slidingwindow and adaptive.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+
+  responses:
+    BadRequest:
+      description: Invalid input. Never subject to `store.fail_open`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unauthorized:
+      description: Missing or wrong `x-api-key`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: No policy with this name.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    TooLarge:
+      description: The body exceeds `server.max_request_bytes`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    StoreFailure:
+      description: The rate-limit store failed (with `store.fail_open` off). Details are logged server-side.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    AdminUnavailable:
+      description: The admin API is disabled (no admin credential configured) or the shared policy store is unreachable.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
