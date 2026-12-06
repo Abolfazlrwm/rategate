@@ -51,7 +51,7 @@ PF=$!
 trap 'kill $PF 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
 
-check() { # policy -> HTTP status
+check() { # policy -> HTTP status (000 when unreachable)
   curl -s -o /dev/null -w '%{http_code}' -X POST localhost:18080/v1/check \
     -H 'content-type: application/json' -H 'x-api-key: e2e-key' \
     -d "{\"key\":\"e2e-$RANDOM\",\"limit_name\":\"$1\"}"
@@ -102,8 +102,13 @@ status=$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:18080/v1/admin
 expect "policy created through the admin API" 201 "$status"
 
 # Ask every pod directly, not the Service: each one must serve the policy.
+# Pods of the previous ReplicaSet may still be terminating; skip them.
+live_pods() {
+  kubectl -n "$NS" get pods -l app.kubernetes.io/instance=$RELEASE \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}} {{end}}{{end}}'
+}
 port=18100
-for pod in $(kubectl -n "$NS" get pods -l app.kubernetes.io/instance=$RELEASE -o jsonpath='{.items[*].metadata.name}'); do
+for pod in $(live_pods); do
   port=$((port + 1))
   kubectl -n "$NS" port-forward "pod/$pod" "$port:8080" >/dev/null 2>&1 &
   ppf=$!
@@ -112,7 +117,7 @@ for pod in $(kubectl -n "$NS" get pods -l app.kubernetes.io/instance=$RELEASE -o
   for _ in $(seq 1 20); do
     got=$(curl -s -o /dev/null -w '%{http_code}' -X POST "localhost:$port/v1/check" \
       -H 'content-type: application/json' -H 'x-api-key: e2e-key' \
-      -d '{"key":"per-pod","limit_name":"from-api"}')
+      -d '{"key":"per-pod","limit_name":"from-api"}' || true)
     [ "$got" = 200 ] && break
     sleep 0.5
   done

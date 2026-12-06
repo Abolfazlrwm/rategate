@@ -21,8 +21,8 @@ func TestOpenAPI_CoversEveryRoute(t *testing.T) {
 
 	documented := map[string]bool{}
 	var current string
-	pathLine := regexp.MustCompile(`^  (/[^:]*):$`)
-	methodLine := regexp.MustCompile(`^    (get|post|put|delete|patch):$`)
+	pathLine := regexp.MustCompile(`^ {2}(/[^:]*):$`)
+	methodLine := regexp.MustCompile(`^ {4}(get|post|put|delete|patch):$`)
 	for _, line := range strings.Split(paths, "\n") {
 		if m := pathLine.FindStringSubmatch(line); m != nil {
 			current = m[1]
