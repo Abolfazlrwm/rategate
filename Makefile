@@ -31,6 +31,10 @@ build: ## Build all binaries into ./bin
 test: ## Run unit tests
 	$(GO) test ./... -count=1
 
+.PHONY: test-integration
+test-integration: ## Run integration tests against real Redis (needs RATEGATE_TEST_REDIS_ADDR / RATEGATE_TEST_REDIS_CLUSTER_ADDRS)
+	$(GO) test -tags integration -race -count=1 -run Integration ./internal/store/ ./internal/app/
+
 .PHONY: test-race
 test-race: ## Run tests with race detector
 	$(GO) test -race -count=1 ./...

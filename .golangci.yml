@@ -2,6 +2,8 @@ version: "2"
 run:
   go: "1.26"
   modules-download-mode: readonly
+  build-tags:
+    - integration
 output:
   formats:
     text:
