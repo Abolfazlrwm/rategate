@@ -55,6 +55,34 @@ func TestValidate_NegativeTimeouts(t *testing.T) {
 	}
 }
 
+func TestValidate_ServerLimitsAndProxies(t *testing.T) {
+	c := validBase("memory")
+	c.Server.MaxKeyLength = -1
+	if err := c.Validate(); err == nil {
+		t.Fatal("negative max_key_length must be rejected")
+	}
+	c = validBase("memory")
+	c.Server.TrustedProxies = []string{"10.0.0.0/8", "192.168.1.1", "::1"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid proxies rejected: %v", err)
+	}
+	c.Server.TrustedProxies = []string{"proxy.internal"}
+	if err := c.Validate(); err == nil {
+		t.Fatal("hostname in trusted_proxies must be rejected")
+	}
+}
+
+func TestServerConfig_Effective(t *testing.T) {
+	var s ServerConfig
+	if s.EffectiveMaxKeyLength() != DefaultMaxKeyLength || s.EffectiveMaxRequestBytes() != DefaultMaxRequestBytes || s.EffectiveIdleTimeout() != DefaultIdleTimeout {
+		t.Fatal("zero values must fall back to defaults")
+	}
+	s = ServerConfig{MaxKeyLength: 10, MaxRequestBytes: 20, IdleTimeout: time.Second}
+	if s.EffectiveMaxKeyLength() != 10 || s.EffectiveMaxRequestBytes() != 20 || s.EffectiveIdleTimeout() != time.Second {
+		t.Fatal("explicit values must be honored")
+	}
+}
+
 func TestBackendSupports(t *testing.T) {
 	if !BackendSupports("memory", "adaptive") || BackendSupports("redis", "adaptive") || BackendSupports("nope", "tokenbucket") {
 		t.Fatal("BackendSupports matrix is wrong")

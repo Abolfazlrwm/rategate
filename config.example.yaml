@@ -17,6 +17,15 @@ server:
   #                             # strongly recommended in production.
   read_timeout: 5s
   write_timeout: 5s
+  idle_timeout: 60s           # idle keep-alive REST connections are closed after this
+  # require_named_policies: true  # reject inline limits; clients must send
+  #                               # limit_name. Recommended when check clients
+  #                               # are not fully trusted (otherwise a client
+  #                               # picks its own limit). Default false.
+  max_key_length: 1024        # bytes; longer keys are rejected with 400
+  max_request_bytes: 65536    # cap on REST bodies and inbound gRPC messages
+  # trusted_proxies:          # proxies whose X-Forwarded-For is believed for
+  #   - "10.0.0.0/8"          # the logged client_ip. Default: none.
 
 store:
   backend: memory          # memory | redis | redis-cluster

@@ -21,7 +21,6 @@ package server
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -56,7 +55,7 @@ func (j policyJSON) toConfig() config.PolicyConfig {
 		Algorithm:       j.Algorithm,
 		Limit:           j.Limit,
 		RefillPerSecond: j.RefillPerSecond,
-		Window:          time.Duration(j.WindowMs) * time.Millisecond,
+		Window:          durationFromMs(j.WindowMs),
 	}
 }
 

@@ -12,7 +12,6 @@ package server
 import (
 	"context"
 	"errors"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -136,7 +135,7 @@ func policyFromProto(p *pb.Policy) config.PolicyConfig {
 		Algorithm:       p.GetAlgorithm(),
 		Limit:           p.GetLimit(),
 		RefillPerSecond: p.GetRefillPerSecond(),
-		Window:          time.Duration(p.GetWindowMs()) * time.Millisecond,
+		Window:          durationFromMs(p.GetWindowMs()),
 	}
 }
 

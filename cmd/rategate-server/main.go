@@ -116,6 +116,7 @@ func run() error {
 	// connection dead after 10s without a pong (so stale connections are
 	// reaped without waiting for a TCP timeout).
 	grpcOpts := append(core.ServerOptions(),
+		grpc.MaxRecvMsgSize(int(cfg.Server.EffectiveMaxRequestBytes())),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
 			MinTime:             10 * time.Second, // reject pings more frequent than this
 			PermitWithoutStream: true,             // allow pings even when no RPC is active
@@ -139,6 +140,12 @@ func run() error {
 		Handler:      restAdapter.Engine(),
 		ReadTimeout:  cfg.Server.ReadTimeout,
 		WriteTimeout: cfg.Server.WriteTimeout,
+		// ReadHeaderTimeout bounds slow-header (Slowloris) clients even if
+		// read_timeout is configured as 0; IdleTimeout reaps idle
+		// keep-alive connections.
+		ReadHeaderTimeout: readHeaderTimeout(cfg.Server.ReadTimeout),
+		IdleTimeout:       cfg.Server.EffectiveIdleTimeout(),
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	core.MarkReady()
@@ -181,6 +188,15 @@ func run() error {
 	_ = restSrv.Shutdown(shutdownCtx)
 	logger.Info("shutdown complete")
 	return nil
+}
+
+// readHeaderTimeout derives the header-read deadline from read_timeout,
+// falling back to 5s when read_timeout is disabled (0).
+func readHeaderTimeout(read time.Duration) time.Duration {
+	if read > 0 {
+		return read
+	}
+	return 5 * time.Second
 }
 
 // applyFlags overlays command-line overrides on the loaded config.
@@ -276,17 +292,19 @@ func startMemoryJanitor(cfg *config.Config, st store.Store, logger *slog.Logger)
 // redactedSnapshot returns a map of non-sensitive config fields for logging.
 func redactedSnapshot(cfg *config.Config) map[string]any {
 	return map[string]any{
-		"store_backend":      cfg.Store.Backend,
-		"default_algorithm":  cfg.Store.DefaultAlgorithm,
-		"fail_open":          cfg.Store.FailOpen,
-		"grpc_port":          cfg.Server.GRPCPort,
-		"rest_port":          cfg.Server.RESTPort,
-		"redis_addr":         cfg.Redis.Addr,
-		"policies":           len(cfg.Policies),
-		"metrics_enabled":    cfg.Observability.MetricsEnabled,
-		"tracing_enabled":    cfg.Observability.TracingEnabled,
-		"auth_enabled":       cfg.Server.APIKey != "",
-		"admin_auth_enabled": cfg.Server.AdminAPIKey != "",
+		"store_backend":          cfg.Store.Backend,
+		"default_algorithm":      cfg.Store.DefaultAlgorithm,
+		"fail_open":              cfg.Store.FailOpen,
+		"grpc_port":              cfg.Server.GRPCPort,
+		"rest_port":              cfg.Server.RESTPort,
+		"redis_addr":             cfg.Redis.Addr,
+		"policies":               len(cfg.Policies),
+		"metrics_enabled":        cfg.Observability.MetricsEnabled,
+		"tracing_enabled":        cfg.Observability.TracingEnabled,
+		"auth_enabled":           cfg.Server.APIKey != "",
+		"admin_auth_enabled":     cfg.Server.AdminAPIKey != "",
+		"require_named_policies": cfg.Server.RequireNamedPolicies,
+		"max_key_length":         cfg.Server.EffectiveMaxKeyLength(),
 	}
 }
 

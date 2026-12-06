@@ -54,7 +54,7 @@ func (g *GRPCServer) CheckRateLimit(ctx context.Context, req *pb.CheckRateLimitR
 	policy := algorithms.Policy{
 		Limit:           req.GetLimit(),
 		RefillPerSecond: req.GetRefillPerSecond(),
-		Window:          time.Duration(req.GetWindowMs()) * time.Millisecond,
+		Window:          durationFromMs(req.GetWindowMs()),
 	}
 	cr := CheckRequest{
 		Key:        req.GetKey(),

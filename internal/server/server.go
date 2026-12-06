@@ -146,6 +146,12 @@ func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 	if req.Key == "" {
 		return "", algorithms.Policy{}, invalidArgument("key is required")
 	}
+	if maxLen := s.cfg.Server.EffectiveMaxKeyLength(); len(req.Key) > maxLen {
+		return "", algorithms.Policy{}, invalidArgument("key exceeds the maximum length of %d bytes", maxLen)
+	}
+	if req.PolicyName == "" && s.cfg.Server.RequireNamedPolicies {
+		return "", algorithms.Policy{}, invalidArgument("inline policies are disabled on this server; reference a configured policy with limit_name")
+	}
 
 	algo := req.Algorithm
 	policy := req.Policy

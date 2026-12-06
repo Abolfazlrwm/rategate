@@ -66,11 +66,21 @@ type checkResponse struct {
 func (h *HTTPServer) Engine() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// Gin trusts every proxy by default, so any client could spoof the
+	// logged client_ip with an X-Forwarded-For header. Trust only the
+	// configured proxies (none by default). Entries are validated by
+	// config.Validate, so an error here means a programmatic misuse.
+	if err := r.SetTrustedProxies(h.core.cfg.Server.TrustedProxies); err != nil {
+		h.core.logger.Error("invalid server.trusted_proxies; trusting no proxy", "error", err)
+		_ = r.SetTrustedProxies(nil)
+	}
 	// Middleware order matters: recovery first (so panics don't kill the
-	// process), then logging. Auth is applied per-route-group below so that
-	// the check and admin APIs can hold separate credentials.
+	// process), then logging, then the body cap. Auth is applied
+	// per-route-group below so that the check and admin APIs can hold
+	// separate credentials.
 	r.Use(RecoveryMiddleware(h.core.logger))
 	r.Use(LoggingMiddleware(h.core.logger))
+	r.Use(BodyLimitMiddleware(h.core.cfg.Server.EffectiveMaxRequestBytes()))
 
 	// Public routes — intentionally unauthenticated so kubelet liveness/
 	// readiness probes and a scraped /metrics endpoint can reach them without
@@ -103,7 +113,7 @@ func (h *HTTPServer) handleCheck(c *gin.Context) {
 	policy := algorithms.Policy{
 		Limit:           body.Limit,
 		RefillPerSecond: body.RefillPerSecond,
-		Window:          time.Duration(body.WindowMs) * time.Millisecond,
+		Window:          durationFromMs(body.WindowMs),
 	}
 	req := CheckRequest{
 		Key:        body.Key,

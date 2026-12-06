@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +82,64 @@ type ServerConfig struct {
 	// ReadTimeout / WriteTimeout bound the REST handlers.
 	ReadTimeout  time.Duration `mapstructure:"read_timeout"`
 	WriteTimeout time.Duration `mapstructure:"write_timeout"`
+
+	// IdleTimeout bounds how long an idle keep-alive REST connection is
+	// kept open. Zero falls back to 60s.
+	IdleTimeout time.Duration `mapstructure:"idle_timeout"`
+
+	// RequireNamedPolicies, when true, rejects check requests that do not
+	// reference a configured policy via limit_name (400 / InvalidArgument).
+	// By default clients may send inline parameters (algorithm, limit,
+	// refill_per_second, window_ms) — which means a client chooses its own
+	// limit. Enable this when check clients are not fully trusted so that
+	// limits are owned by operators (config file or admin API).
+	RequireNamedPolicies bool `mapstructure:"require_named_policies"`
+
+	// MaxKeyLength caps the rate-limit key size in bytes (both transports).
+	// Keys are stored per unique value in memory or Redis, so unbounded keys
+	// are a memory-exhaustion vector. Zero falls back to 1024.
+	MaxKeyLength int `mapstructure:"max_key_length"`
+
+	// MaxRequestBytes caps REST request bodies and inbound gRPC messages.
+	// Zero falls back to 64 KiB.
+	MaxRequestBytes int64 `mapstructure:"max_request_bytes"`
+
+	// TrustedProxies lists proxy IPs/CIDRs whose X-Forwarded-For /
+	// X-Real-IP headers are believed when determining the client IP that is
+	// logged. Empty (default) trusts no proxy, so the logged client_ip is
+	// the TCP peer and cannot be spoofed with a header.
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
+}
+
+// Defaults applied when the corresponding ServerConfig field is zero.
+const (
+	DefaultIdleTimeout     = 60 * time.Second
+	DefaultMaxKeyLength    = 1024
+	DefaultMaxRequestBytes = 64 << 10
+)
+
+// EffectiveMaxKeyLength returns MaxKeyLength, or the default when unset.
+func (s ServerConfig) EffectiveMaxKeyLength() int {
+	if s.MaxKeyLength > 0 {
+		return s.MaxKeyLength
+	}
+	return DefaultMaxKeyLength
+}
+
+// EffectiveMaxRequestBytes returns MaxRequestBytes, or the default when unset.
+func (s ServerConfig) EffectiveMaxRequestBytes() int64 {
+	if s.MaxRequestBytes > 0 {
+		return s.MaxRequestBytes
+	}
+	return DefaultMaxRequestBytes
+}
+
+// EffectiveIdleTimeout returns IdleTimeout, or the default when unset.
+func (s ServerConfig) EffectiveIdleTimeout() time.Duration {
+	if s.IdleTimeout > 0 {
+		return s.IdleTimeout
+	}
+	return DefaultIdleTimeout
 }
 
 // StoreConfig selects the persistence backend.
@@ -229,6 +288,11 @@ func New() *viper.Viper {
 	v.SetDefault("server.admin_api_key", "") // empty => admin falls back to server.api_key
 	v.SetDefault("server.read_timeout", 5*time.Second)
 	v.SetDefault("server.write_timeout", 5*time.Second)
+	v.SetDefault("server.idle_timeout", DefaultIdleTimeout)
+	v.SetDefault("server.require_named_policies", false)
+	v.SetDefault("server.max_key_length", DefaultMaxKeyLength)
+	v.SetDefault("server.max_request_bytes", DefaultMaxRequestBytes)
+	v.SetDefault("server.trusted_proxies", []string{})
 
 	v.SetDefault("store.backend", DefaultStoreBackend)
 	v.SetDefault("store.default_algorithm", DefaultAlgorithm)
@@ -341,8 +405,18 @@ func (c *Config) validateServer() error {
 	if c.Server.RESTPort < 0 || c.Server.RESTPort > 65535 {
 		return fmt.Errorf("invalid server.rest_port %d", c.Server.RESTPort)
 	}
-	if c.Server.ReadTimeout < 0 || c.Server.WriteTimeout < 0 {
-		return fmt.Errorf("server.read_timeout and server.write_timeout must not be negative")
+	if c.Server.ReadTimeout < 0 || c.Server.WriteTimeout < 0 || c.Server.IdleTimeout < 0 {
+		return fmt.Errorf("server.read_timeout, write_timeout and idle_timeout must not be negative")
+	}
+	if c.Server.MaxKeyLength < 0 || c.Server.MaxRequestBytes < 0 {
+		return fmt.Errorf("server.max_key_length and server.max_request_bytes must not be negative")
+	}
+	for _, p := range c.Server.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				return fmt.Errorf("server.trusted_proxies: %q is not an IP address or CIDR", p)
+			}
+		}
 	}
 	return nil
 }

@@ -41,6 +41,20 @@ func AuthMiddleware(expected string) gin.HandlerFunc {
 	}
 }
 
+// BodyLimitMiddleware caps request bodies at maxBytes. Reads beyond the cap
+// fail, so JSON binding returns an error and the handler answers 400 instead
+// of buffering an arbitrarily large payload into memory.
+func BodyLimitMiddleware(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.ContentLength > maxBytes {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		c.Next()
+	}
+}
+
 // LoggingMiddleware logs each request at info level with structured fields.
 // It records method, path, status, latency, and client IP.
 func LoggingMiddleware(logger *slog.Logger) gin.HandlerFunc {
