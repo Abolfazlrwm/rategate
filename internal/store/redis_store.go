@@ -33,7 +33,7 @@ import (
 // tokenBucketScript implements an atomic token-bucket check in Lua.
 //
 // KEYS[1] = the bucket hash key
-// ARGV    = [capacity, refill_per_second (as string), now_ms]
+// ARGV    = [capacity, refill_per_second (as string), now_ms, cost]
 //
 // Returns: {allowed (0/1), tokens (number-string, fractional), retry_after_ms}
 //
@@ -49,6 +49,7 @@ local key       = KEYS[1]
 local capacity  = tonumber(ARGV[1])
 local refill    = tonumber(ARGV[2])
 local now_ms    = tonumber(ARGV[3])
+local cost      = tonumber(ARGV[4])
 
 local state = redis.call('HMGET', key, 'tokens', 'last')
 local tokens = tonumber(state[1])
@@ -72,12 +73,12 @@ if tokens > capacity then tokens = capacity end
 
 local allowed = 0
 local retry_after_ms = 0
-if tokens >= 1.0 then
-  tokens = tokens - 1.0
+if tokens >= cost then
+  tokens = tokens - cost
   allowed = 1
 else
-  -- time until 1 token available, in ms
-  local need = 1.0 - tokens
+  -- time until 'cost' tokens are available, in ms
+  local need = cost - tokens
   retry_after_ms = math.ceil((need / refill) * 1000.0)
 end
 
@@ -94,7 +95,10 @@ return {allowed, tostring(tokens), tostring(retry_after_ms)}
 // slidingWindowScript implements an atomic exact sliding-window check in Lua.
 //
 // KEYS[1] = the sorted-set key
-// ARGV    = [limit, window_ms, now_ms, member_id (unique per request)]
+// ARGV    = [limit, window_ms, now_ms, member_id (unique per request), cost]
+//
+// A request of cost N adds N members (member_id:1..N), so the window holds one
+// member per consumed unit and ZCARD stays the unit count.
 //
 // Returns: {allowed (0/1), remaining (int), retry_after_ms (int)}
 var slidingWindowScript = redis.NewScript(`
@@ -103,6 +107,7 @@ local limit     = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
 local now_ms    = tonumber(ARGV[3])
 local member    = ARGV[4]
+local cost      = tonumber(ARGV[5])
 
 -- Drop expired members.
 local cutoff = now_ms - window_ms
@@ -112,15 +117,28 @@ local count = redis.call('ZCARD', key)
 local allowed = 0
 local retry_after_ms = 0
 
-if count < limit then
-  redis.call('ZADD', key, now_ms, member)
-  count = count + 1
+if count + cost <= limit then
+  -- Add one member per unit, batched to stay well under Lua's unpack limit.
+  local args = {}
+  for i = 1, cost do
+    args[#args + 1] = now_ms
+    args[#args + 1] = member .. ':' .. i
+    if #args >= 1000 then
+      redis.call('ZADD', key, unpack(args))
+      args = {}
+    end
+  end
+  if #args > 0 then redis.call('ZADD', key, unpack(args)) end
+  count = count + cost
   allowed = 1
 else
-  -- Oldest member's score is the earliest expiry.
-  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-  if oldest[2] ~= nil then
-    local expire_ms = tonumber(oldest[2]) + window_ms
+  -- 'need' of the oldest units must age out before this request fits
+  -- (1 <= need <= count because cost <= limit). The need-th oldest member's
+  -- score is when that happens.
+  local need = count + cost - limit
+  local nth = redis.call('ZRANGE', key, need - 1, need - 1, 'WITHSCORES')
+  if nth[2] ~= nil then
+    local expire_ms = tonumber(nth[2]) + window_ms
     retry_after_ms = expire_ms - now_ms
     if retry_after_ms < 0 then retry_after_ms = 0 end
   end
@@ -211,6 +229,7 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 			policy.Limit,
 			fmt.Sprintf("%g", policy.RefillPerSecond),
 			nowMs,
+			policy.Units(),
 		).Result()
 		if err != nil {
 			return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, fmt.Errorf("redis tokenbucket eval: %w", err)
@@ -231,6 +250,7 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 			policy.Window.Milliseconds(),
 			nowMs,
 			member,
+			policy.Units(),
 		).Result()
 		if err != nil {
 			return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, fmt.Errorf("redis slidingwindow eval: %w", err)

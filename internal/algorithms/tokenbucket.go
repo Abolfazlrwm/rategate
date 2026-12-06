@@ -57,8 +57,8 @@ func (t *TokenBucket) Name() string { return AlgorithmTokenBucket }
 // Check implements [Algorithm].
 //
 // The policy's Limit is the bucket capacity (burst size); RefillPerSecond
-// is the steady-state refill rate. A Check consumes exactly one token if
-// available.
+// is the steady-state refill rate. A Check consumes policy.Units() tokens
+// (1 unless a cost is given) if that many are available, else none.
 //
 // The clock is `now`, supplied by the caller so tests can be deterministic.
 // In production the server injects time.Now().
@@ -90,9 +90,10 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 	// same instant must not keep (and spend) tokens above the new capacity.
 	b.tokens = math.Min(float64(policy.Limit), b.tokens)
 
-	allowed := b.tokens >= 1.0
+	cost := float64(policy.Units())
+	allowed := b.tokens >= cost
 	if allowed {
-		b.tokens -= 1.0
+		b.tokens -= cost
 	}
 	// When denied, do not move lastFill forward; the partial refill above
 	// already happened and the caller should wait until a full token is
@@ -113,9 +114,9 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 		ResetAt:   resetAt,
 	}
 	if !allowed {
-		// Time until one token is available. When denied b.tokens < 1.0, so
-		// (1 - b.tokens) > 0 and secs > 0 — no clamp needed.
-		secs := (1.0 - b.tokens) / policy.RefillPerSecond
+		// Time until `cost` tokens are available. When denied
+		// b.tokens < cost, so (cost - b.tokens) > 0 and secs > 0.
+		secs := (cost - b.tokens) / policy.RefillPerSecond
 		d.RetryAfter = time.Duration(secs * float64(time.Second))
 	}
 	return d, nil

@@ -80,12 +80,17 @@ type CheckRateLimitRequest struct {
 	// fields below.
 	LimitName string `protobuf:"bytes,2,opt,name=limit_name,json=limitName,proto3" json:"limit_name,omitempty"`
 	// Inline policy (used only when limit_name is empty).
-	Algorithm       string  `protobuf:"bytes,3,opt,name=algorithm,proto3" json:"algorithm,omitempty"`                                        // "tokenbucket" | "slidingwindow"
+	Algorithm       string  `protobuf:"bytes,3,opt,name=algorithm,proto3" json:"algorithm,omitempty"`                                        // "tokenbucket" | "slidingwindow" | "adaptive"
 	Limit           int64   `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`                                               // burst capacity / window count
 	RefillPerSecond float64 `protobuf:"fixed64,5,opt,name=refill_per_second,json=refillPerSecond,proto3" json:"refill_per_second,omitempty"` // token bucket only
-	WindowMs        int64   `protobuf:"varint,6,opt,name=window_ms,json=windowMs,proto3" json:"window_ms,omitempty"`                         // sliding window only
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	WindowMs        int64   `protobuf:"varint,6,opt,name=window_ms,json=windowMs,proto3" json:"window_ms,omitempty"`                         // sliding window / adaptive only
+	// cost is the number of units this check consumes (request weight), e.g.
+	// the rows in a bulk write or the tokens of an LLM call. 0 (unset) means 1.
+	// Applies to named and inline policies alike; must not exceed the policy
+	// limit. A denied request consumes nothing.
+	Cost          int64 `protobuf:"varint,7,opt,name=cost,proto3" json:"cost,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckRateLimitRequest) Reset() {
@@ -156,6 +161,13 @@ func (x *CheckRateLimitRequest) GetRefillPerSecond() float64 {
 func (x *CheckRateLimitRequest) GetWindowMs() int64 {
 	if x != nil {
 		return x.WindowMs
+	}
+	return 0
+}
+
+func (x *CheckRateLimitRequest) GetCost() int64 {
+	if x != nil {
+		return x.Cost
 	}
 	return 0
 }
@@ -706,7 +718,7 @@ var File_rategate_proto protoreflect.FileDescriptor
 
 const file_rategate_proto_rawDesc = "" +
 	"\n" +
-	"\x0erategate.proto\x12\vrategate.v1\"\xc5\x01\n" +
+	"\x0erategate.proto\x12\vrategate.v1\"\xd9\x01\n" +
 	"\x15CheckRateLimitRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
@@ -714,7 +726,8 @@ const file_rategate_proto_rawDesc = "" +
 	"\talgorithm\x18\x03 \x01(\tR\talgorithm\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x03R\x05limit\x12*\n" +
 	"\x11refill_per_second\x18\x05 \x01(\x01R\x0frefillPerSecond\x12\x1b\n" +
-	"\twindow_ms\x18\x06 \x01(\x03R\bwindowMs\"\xd3\x01\n" +
+	"\twindow_ms\x18\x06 \x01(\x03R\bwindowMs\x12\x12\n" +
+	"\x04cost\x18\a \x01(\x03R\x04cost\"\xd3\x01\n" +
 	"\x16CheckRateLimitResponse\x12\x18\n" +
 	"\aallowed\x18\x01 \x01(\bR\aallowed\x12\x1c\n" +
 	"\tremaining\x18\x02 \x01(\x03R\tremaining\x12\x14\n" +

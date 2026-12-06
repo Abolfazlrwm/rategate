@@ -32,10 +32,16 @@ message CheckRateLimitRequest {
   string limit_name = 2;
 
   // Inline policy (used only when limit_name is empty).
-  string algorithm = 3;            // "tokenbucket" | "slidingwindow"
+  string algorithm = 3;            // "tokenbucket" | "slidingwindow" | "adaptive"
   int64  limit = 4;                // burst capacity / window count
   double refill_per_second = 5;    // token bucket only
-  int64  window_ms = 6;            // sliding window only
+  int64  window_ms = 6;            // sliding window / adaptive only
+
+  // cost is the number of units this check consumes (request weight), e.g.
+  // the rows in a bulk write or the tokens of an LLM call. 0 (unset) means 1.
+  // Applies to named and inline policies alike; must not exceed the policy
+  // limit. A denied request consumes nothing.
+  int64  cost = 7;
 }
 
 message CheckRateLimitResponse {

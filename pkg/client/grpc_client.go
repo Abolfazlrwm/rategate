@@ -110,6 +110,7 @@ func (c *GRPCClient) Check(ctx context.Context, req CheckRequest) (*CheckRespons
 		Limit:           req.Limit,
 		RefillPerSecond: req.RefillPerSecond,
 		WindowMs:        req.WindowMs,
+		Cost:            req.Cost,
 	})
 	if err != nil {
 		return nil, err

@@ -49,6 +49,13 @@ type Options struct {
 	Refill    float64
 	Window    time.Duration
 
+	// Cost is the number of units each request consumes (0 means 1).
+	Cost int64
+
+	// CostFunc, when set, computes a per-request cost (e.g. from a batch
+	// size header) and takes precedence over Cost. Return 0 for 1 unit.
+	CostFunc func(r *http.Request) int64
+
 	// FailClosed, when true, denies the request (503) if the Check call
 	// errors. Default false (fail open).
 	FailClosed bool
@@ -128,7 +135,11 @@ func StdlibMiddleware(l Limiter, opts Options, h http.Handler) http.Handler {
 // reports it as an error, as client.HTTPClient does for HTTP 429 — so that
 // only genuine limiter failures reach the fail-open/fail-closed path.
 func check(ctx context.Context, l Limiter, opts Options, r *http.Request) (*client.CheckResponse, error) {
-	resp, err := l.Check(ctx, buildRequest(opts.KeyFunc(r), opts))
+	req := buildRequest(opts.KeyFunc(r), opts)
+	if opts.CostFunc != nil {
+		req.Cost = opts.CostFunc(r)
+	}
+	resp, err := l.Check(ctx, req)
 	if err != nil {
 		if denied, ok := client.DeniedDecision(err); ok {
 			return denied, nil
@@ -160,6 +171,7 @@ func buildRequest(key string, opts Options) client.CheckRequest {
 		Limit:           opts.Limit,
 		RefillPerSecond: opts.Refill,
 		WindowMs:        opts.Window.Milliseconds(),
+		Cost:            opts.Cost,
 	}
 }
 

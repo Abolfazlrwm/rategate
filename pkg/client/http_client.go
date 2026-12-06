@@ -72,6 +72,8 @@ type CheckRequest struct {
 	Limit           int64   `json:"limit,omitempty"`
 	RefillPerSecond float64 `json:"refill_per_second,omitempty"`
 	WindowMs        int64   `json:"window_ms,omitempty"`
+	// Cost is the number of units this check consumes (0 means 1).
+	Cost int64 `json:"cost,omitempty"`
 }
 
 // CheckResponse mirrors the server's response.

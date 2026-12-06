@@ -164,14 +164,17 @@ func (a *AdaptiveLimiter) Check(key string, policy Policy, now time.Time) (Decis
 	// further floor guard is needed (or reachable).
 	effLimit := int64(st.limit)
 
-	allowed := st.count < effLimit
+	// Counters are in units (cost), so demand is measured by weight: a
+	// burst of heavy requests grows headroom like many light ones would.
+	cost := policy.Units()
+	allowed := st.count+cost <= effLimit
 	var remaining int64
 	if allowed {
-		st.count++
+		st.count += cost
 		remaining = effLimit - st.count
 	} else {
-		st.rejects++
-		remaining = 0
+		st.rejects += cost
+		remaining = max(0, effLimit-st.count)
 	}
 
 	d := Decision{

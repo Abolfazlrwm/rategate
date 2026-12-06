@@ -15,6 +15,7 @@ package algorithms
 
 import (
 	"hash/fnv"
+	"slices"
 	"sync"
 	"time"
 )
@@ -178,10 +179,11 @@ func (s *SlidingWindow) checkExact(st *swState, policy Policy, now time.Time) (D
 		sum += st.buckets[i].count
 	}
 
-	allowed := sum < policy.Limit
+	cost := policy.Units()
+	allowed := sum+cost <= policy.Limit
 	if allowed {
-		cb.count++
-		sum++
+		cb.count += cost
+		sum += cost
 	}
 
 	// ResetAt: the moment the oldest event in the window falls out, i.e.
@@ -196,27 +198,11 @@ func (s *SlidingWindow) checkExact(st *swState, policy Policy, now time.Time) (D
 		ResetAt:   resetAt,
 	}
 	if !allowed {
-		// RetryAfter: time until the oldest contributing bucket expires.
-		// Find the oldest non-zero bucket.
-		oldest := now
-		found := false
-		for i := range st.buckets {
-			if st.buckets[i].count > 0 {
-				if !found || st.buckets[i].start.Before(oldest) {
-					oldest = st.buckets[i].start
-					found = true
-				}
-			}
-		}
-		// When denied, sum >= policy.Limit >= 1 (Validate guarantees
-		// Limit > 0), so at least one bucket has count > 0 and `found`
-		// is always true — no `else` branch needed. Likewise
-		// remaining = limit - sum and sum never exceeds limit (we
-		// only increment when sum < limit), so remaining >= 0 always.
-		expire := oldest.Add(policy.Window)
-		if expire.After(now) {
-			d.RetryAfter = expire.Sub(now)
-		}
+		// RetryAfter: time until enough of the oldest events expire to fit
+		// this request's cost. sum >= 1 here (sum+cost > limit >= cost), and
+		// remaining = limit - sum >= 0 because sum only grows while it stays
+		// within the limit.
+		d.RetryAfter = retryAfterForCost(st.buckets, sum+cost-policy.Limit, policy.Window, now)
 	}
 	// Every Check is activity: stamp it so the janitor's Sweep (which keys
 	// idle time off lastRotate for exact-mode keys) never evicts a key that is
@@ -224,6 +210,40 @@ func (s *SlidingWindow) checkExact(st *swState, policy Policy, now time.Time) (D
 	// creation and a key used for longer than the idle window is wrongly dropped.
 	st.lastRotate = now
 	return d, nil
+}
+
+// retryAfterForCost returns how long until `need` units have aged out of the
+// window, walking the ring's buckets oldest-first. need is in [1, sum].
+func retryAfterForCost(buckets []swBucket, need int64, window time.Duration, now time.Time) time.Duration {
+	// Fast path (cost 1 and most denials): the oldest bucket alone suffices.
+	var freeAt time.Time
+	var oldestCount int64
+	for _, b := range buckets {
+		if b.count > 0 && (oldestCount == 0 || b.start.Before(freeAt)) {
+			freeAt, oldestCount = b.start, b.count
+		}
+	}
+	if oldestCount < need {
+		live := make([]swBucket, 0, len(buckets))
+		for _, b := range buckets {
+			if b.count > 0 {
+				live = append(live, b)
+			}
+		}
+		slices.SortFunc(live, func(x, y swBucket) int { return x.start.Compare(y.start) })
+		var freed int64
+		for _, b := range live {
+			freed += b.count
+			freeAt = b.start
+			if freed >= need {
+				break
+			}
+		}
+	}
+	if wait := freeAt.Add(window).Sub(now); wait > 0 {
+		return wait
+	}
+	return 0
 }
 
 // checkApprox uses an exponentially-decaying estimate of the trailing-window
@@ -245,13 +265,18 @@ func (s *SlidingWindow) checkApprox(st *swState, policy Policy, now time.Time) (
 		st.lastDecay = now
 	}
 
-	allowed := st.approxCount < float64(policy.Limit)
+	// For cost 1 this is the original `approx < limit` rule; in general the
+	// request fits when approx + cost < limit + 1. (approx is fractional, so
+	// this is NOT the same as approx + cost <= limit.)
+	cost := float64(policy.Units())
+	threshold := float64(policy.Limit) + 1 - cost // >= 1 because cost <= limit
+	allowed := st.approxCount < threshold
 	if allowed {
-		st.approxCount += 1.0
+		st.approxCount += cost
 	}
 
-	// approxCount is always in [0, limit+1) — it only grows by +1 when
-	// below limit and only decays otherwise — so float64(limit) -
+	// approxCount is always in [0, limit+1) — it only grows (by cost) when
+	// approx+cost-1 < limit and only decays otherwise — so float64(limit) -
 	// approxCount is in (-1, limit], and int64 truncation toward zero
 	// yields >= 0. No clamp needed.
 	remaining := int64(float64(policy.Limit) - st.approxCount)
@@ -262,11 +287,12 @@ func (s *SlidingWindow) checkApprox(st *swState, policy Policy, now time.Time) (
 		ResetAt:   now.Add(policy.Window),
 	}
 	if !allowed {
-		// Estimate retry as the time for the estimate to decay below limit.
-		// t such that approxCount * exp(-t/tau) = limit
-		// => t = -tau * ln(limit/approxCount)
-		if st.approxCount > float64(policy.Limit) {
-			t := -tau * mathLn(float64(policy.Limit)/st.approxCount)
+		// Estimate retry as the time for the estimate to decay enough to
+		// fit the cost: approxCount * exp(-t/tau) = target, where
+		// target = limit - cost + 1 (>= 1 because cost <= limit)
+		// => t = -tau * ln(target/approxCount)
+		if target := threshold; st.approxCount > target {
+			t := -tau * mathLn(target/st.approxCount)
 			if t > 0 {
 				d.RetryAfter = time.Duration(t * float64(time.Second))
 			}

@@ -61,6 +61,7 @@ func (g *GRPCServer) CheckRateLimit(ctx context.Context, req *pb.CheckRateLimitR
 		PolicyName: req.GetLimitName(),
 		Algorithm:  req.GetAlgorithm(),
 		Policy:     policy,
+		Cost:       req.GetCost(),
 	}
 
 	result, err := g.core.Check(ctx, cr, time.Now())

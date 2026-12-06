@@ -52,6 +52,7 @@ type checkRequest struct {
 	Limit           int64   `json:"limit"`
 	RefillPerSecond float64 `json:"refill_per_second"`
 	WindowMs        int64   `json:"window_ms"`
+	Cost            int64   `json:"cost"`
 }
 
 // checkResponse mirrors the gRPC CheckRateLimitResponse.
@@ -127,6 +128,7 @@ func (h *HTTPServer) handleCheck(c *gin.Context) {
 		PolicyName: body.LimitName,
 		Algorithm:  body.Algorithm,
 		Policy:     policy,
+		Cost:       body.Cost,
 	}
 
 	result, err := h.core.Check(c.Request.Context(), req, time.Now())

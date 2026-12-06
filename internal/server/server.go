@@ -106,6 +106,10 @@ type CheckRequest struct {
 	PolicyName string
 	Algorithm  string
 	Policy     algorithms.Policy
+
+	// Cost is the number of units the check consumes (0 means 1). It
+	// applies to named and inline policies alike.
+	Cost int64
 }
 
 // CheckResult mirrors [algorithms.Decision] plus the algorithm name that was
@@ -170,6 +174,7 @@ func (s *Server) resolve(req CheckRequest) (string, algorithms.Policy, error) {
 	if algo == "" {
 		algo = s.cfg.Store.DefaultAlgorithm
 	}
+	policy.Cost = req.Cost
 	if !algorithms.IsKnown(algo) {
 		return "", algorithms.Policy{}, invalidArgument("unknown algorithm %q", algo)
 	}

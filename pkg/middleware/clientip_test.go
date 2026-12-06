@@ -12,12 +12,14 @@ import (
 )
 
 type keyRecorder struct {
-	keys []string
-	deny bool
+	keys  []string
+	costs []int64
+	deny  bool
 }
 
 func (k *keyRecorder) Check(_ context.Context, req client.CheckRequest) (*client.CheckResponse, error) {
 	k.keys = append(k.keys, req.Key)
+	k.costs = append(k.costs, req.Cost)
 	return &client.CheckResponse{Allowed: !k.deny, Limit: 1, RetryAfterMs: 1500}, nil
 }
 
@@ -59,6 +61,17 @@ func TestDefaultKey_StableAcrossConnections(t *testing.T) {
 		if len(rec.keys) != 2 || rec.keys[0] != "203.0.113.7" || rec.keys[1] != rec.keys[0] {
 			t.Fatalf("%s: keys=%q want the client IP twice", name, rec.keys)
 		}
+	}
+}
+
+func TestMiddleware_CostAndCostFunc(t *testing.T) {
+	rec := &keyRecorder{}
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	StdlibMiddleware(rec, Options{Cost: 3}, noop).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	StdlibMiddleware(rec, Options{Cost: 3, CostFunc: func(*http.Request) int64 { return 9 }}, noop).
+		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if len(rec.costs) != 2 || rec.costs[0] != 3 || rec.costs[1] != 9 {
+		t.Fatalf("costs=%v want [3 9] (CostFunc wins)", rec.costs)
 	}
 }
 
