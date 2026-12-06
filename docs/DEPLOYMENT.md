@@ -28,7 +28,7 @@ curl -s -X POST localhost:8080/v1/check \
   -d '{"key":"user:1","algorithm":"tokenbucket","limit":5,"refill_per_second":1}'
 ```
 
-Pin a specific version in production (`:0.4.0`; `:v0.4.0` is published too) rather than `:latest` so
+Pin a specific version in production (`:0.5.0`; `:v0.5.0` is published too) rather than `:latest` so
 rollouts are reproducible. The image is built for `linux/amd64` and
 `linux/arm64` by the [docker-publish](https://github.com/Abolfazlrwm/rategate/actions/workflows/docker-publish.yml)
 workflow from [`deployments/docker/Dockerfile`](../deployments/docker/Dockerfile)
@@ -81,6 +81,10 @@ is written to `/etc/rategate/rategate.yaml`, so any key from
   (5s) so endpoints are removed, then finish in-flight requests within
   `shutdown_timeout` (15s). `terminationGracePeriodSeconds` (30) must exceed
   their sum.
+- To manage policies through the admin API instead of the ConfigMap, set
+  `config.policy_store.backend=redis`: every pod then serves the same set,
+  and the ConfigMap's `policies` only seed an empty store. CI creates a
+  policy through the Service and checks that each pod serves it.
 - Credentials come from a Secret the chart creates, or from
   `auth.existingSecret` (keys `api-key`, `admin-api-key`, `redis-password`).
 - Optional: `autoscaling.enabled` (HPA on CPU) and `serviceMonitor.enabled`
@@ -111,7 +115,7 @@ commit, and build date at compile time (see
 [`.goreleaser.yml`](../.goreleaser.yml)):
 
 ```bash
-version=0.4.0
+version=0.5.0
 base=https://github.com/Abolfazlrwm/rategate/releases/download/v${version}
 curl -sLO "${base}/rategate_${version}_linux_amd64.tar.gz"
 curl -sLO "${base}/checksums.txt"
@@ -154,7 +158,7 @@ of the current release.
 
 ## Production hardening checklist
 
-- **Pin the image tag** to a release version (`:0.4.0`), not `:latest`.
+- **Pin the image tag** to a release version (`:0.5.0`), not `:latest`.
 - **Set `api_key` and a distinct `admin_api_key`** (env or secret). Leave empty
   only for a loopback dev instance. See [SECURITY](../SECURITY.md).
 - **Use Redis or `redis-cluster`** as the store backend for any multi-replica

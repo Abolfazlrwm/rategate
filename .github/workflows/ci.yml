@@ -138,3 +138,14 @@ jobs:
         with:
           go-version-input: "1.26"
           go-package: ./...
+
+  openapi:
+    name: OpenAPI lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Redocly lint
+        run: npx --yes @redocly/cli@1 lint --format=github-actions api/openapi.yaml

@@ -352,13 +352,26 @@ func (r *RedisStore) ResetKey(ctx context.Context, algo, key string) (bool, erro
 	return n > 0, nil
 }
 
+// SharedClient returns the underlying client when it supports Pub/Sub
+// (*redis.Client and *redis.ClusterClient do), so that other shared state —
+// the policy store — can live next to the limiter state. ClusterStore
+// inherits it.
+func (r *RedisStore) SharedClient() (redis.UniversalClient, bool) {
+	c, ok := r.rdb.(redis.UniversalClient)
+	return c, ok
+}
+
+// KeyPrefix returns the namespace prepended to every key.
+func (r *RedisStore) KeyPrefix() string {
+	if r.keyPrefix == "" {
+		return "rategate"
+	}
+	return r.keyPrefix
+}
+
 // prefixed builds the full Redis key for an algorithm+key pair.
 func (r *RedisStore) prefixed(algo, key string) string {
-	pfx := r.keyPrefix
-	if pfx == "" {
-		pfx = "rategate"
-	}
-	return pfx + ":" + algo + ":" + key
+	return r.KeyPrefix() + ":" + algo + ":" + key
 }
 
 // Close implements [Store], closing the underlying Redis client. It is

@@ -51,7 +51,7 @@ PF=$!
 trap 'kill $PF 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
 
-check() { # policy -> HTTP status
+check() { # policy -> HTTP status (000 when unreachable)
   curl -s -o /dev/null -w '%{http_code}' -X POST localhost:18080/v1/check \
     -H 'content-type: application/json' -H 'x-api-key: e2e-key' \
     -d "{\"key\":\"e2e-$RANDOM\",\"limit_name\":\"$1\"}"
@@ -85,5 +85,44 @@ echo "ok: policy added by helm upgrade is live after ${i}s"
 
 PODS_AFTER=$(kubectl -n "$NS" get pods -l app.kubernetes.io/instance=$RELEASE -o jsonpath='{.items[*].metadata.uid}')
 expect "no pod was restarted for a policy change" "$PODS_BEFORE" "$PODS_AFTER"
+
+# --- Shared policy store: admin API changes must reach every replica. -----
+# Switching policy_store rolls the Deployment (it is not a policy edit).
+helm upgrade "$RELEASE" "$CHART" -n "$NS" --reuse-values --wait --timeout 3m \
+  --set config.policy_store.backend=redis
+kubectl -n "$NS" rollout status "deploy/$RELEASE-rategate" --timeout=180s
+kill $PF 2>/dev/null || true
+kubectl -n "$NS" port-forward "svc/$RELEASE-rategate" 18080:80 >/dev/null 2>&1 &
+PF=$!
+for _ in $(seq 1 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
+
+status=$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:18080/v1/admin/policies \
+  -H 'content-type: application/json' -H 'x-api-key: e2e-admin' \
+  -d '{"name":"from-api","algorithm":"tokenbucket","limit":50,"refill_per_second":5}')
+expect "policy created through the admin API" 201 "$status"
+
+# Ask every pod directly, not the Service: each one must serve the policy.
+# Pods of the previous ReplicaSet may still be terminating; skip them.
+live_pods() {
+  kubectl -n "$NS" get pods -l app.kubernetes.io/instance=$RELEASE \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}} {{end}}{{end}}'
+}
+port=18100
+for pod in $(live_pods); do
+  port=$((port + 1))
+  kubectl -n "$NS" port-forward "pod/$pod" "$port:8080" >/dev/null 2>&1 &
+  ppf=$!
+  for _ in $(seq 1 20); do curl -sf "localhost:$port/readyz" >/dev/null && break; sleep 0.5; done
+  got=000
+  for _ in $(seq 1 20); do
+    got=$(curl -s -o /dev/null -w '%{http_code}' -X POST "localhost:$port/v1/check" \
+      -H 'content-type: application/json' -H 'x-api-key: e2e-key' \
+      -d '{"key":"per-pod","limit_name":"from-api"}' || true)
+    [ "$got" = 200 ] && break
+    sleep 0.5
+  done
+  kill $ppf 2>/dev/null || true
+  expect "pod $pod serves the policy created on another pod" 200 "$got"
+done
 
 echo "helm e2e passed"

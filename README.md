@@ -61,9 +61,10 @@ correctly:
   write, tokens in an LLM request.
 - **Two transports, one behavior.** gRPC and REST, a Go SDK for both, and Gin /
   `net/http` middleware.
-- **Operable.** Policies change at runtime through the admin API or a config
-  reload (SIGHUP, or polling for Kubernetes ConfigMaps); single keys can be
-  reset; shutdown drains before closing. Prometheus metrics, OpenTelemetry
+- **Operable.** Policies change at runtime — through the config file
+  (SIGHUP, or polling for Kubernetes ConfigMaps) or through the admin API,
+  shared by every replica via Redis; single keys can be reset; shutdown
+  drains before closing. Prometheus metrics, OpenTelemetry
   traces, structured logs.
 - **Safe defaults.** Invalid input is rejected, never failed open; API keys are
   compared in constant time; key and body sizes are capped; operators can
@@ -242,8 +243,10 @@ server, and the client SDK in action.
 v0.4.0 adds live policy reload (SIGHUP / config polling), graceful drain,
 `--validate`, a Helm chart, alert rules and a Grafana dashboard, and runs the
 test suite against real Redis and Redis Cluster and the chart on kind.
+v0.5.0 adds a shared policy store so admin API changes reach every replica,
+and an OpenAPI 3.1 description of the REST API.
 
-> **Planned for v0.5.0:** per-tenant quotas, gRPC streaming of live decisions,
+> **Planned for v0.6.0:** per-tenant quotas, gRPC streaming of live decisions,
 > congestion-response adaptive limiting, Echo/Fiber middleware, a Python SDK,
 > HCL policy config, and a WASM Envoy filter.
 
@@ -308,11 +311,12 @@ Enforced in CI on every pull request (details in
 | **v0.2.1** | production hardening — fail-open, admin API key, gRPC auth/reflection/keepalive, admin metrics |
 | **v0.2.2** | correctness hardening — janitor preserves active limiter state; HTTP SDK retains 429 backoff metadata |
 | **v0.3.0** | security & correctness audit (fail-open bypass, middleware enforcement, constant-time auth, gRPC recovery), weighted checks, admin key reset, working tracing |
-| **v0.4.0** | live policy reload, graceful drain, Helm chart, alerts + dashboard, real-Redis and Kubernetes tests in CI *(current `main`)* |
-| v0.5.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
+| **v0.4.0** | live policy reload, graceful drain, Helm chart, alerts + dashboard, real-Redis and Kubernetes tests in CI |
+| **v0.5.0** | shared policy store across replicas, OpenAPI 3.1 spec *(current `main`)* |
+| v0.6.0 | per-tenant quotas, gRPC streaming, congestion-response adaptive |
 | v1.0.0 | production-ready with SLAs |
 
-> **Note:** `main` now contains the full v0.1.0 through v0.4.0 surface. Version tags track which features are *blessed as stable* at each
+> **Note:** `main` now contains the full v0.1.0 through v0.5.0 surface. Version tags track which features are *blessed as stable* at each
 > release; until a tag is cut, the default branch is the source of truth.
 
 ## Docker image
@@ -331,7 +335,7 @@ docker run --rm -p 8080:8080 -p 9090:9090 \
 ## Documentation
 
 - **[Live demo](https://abolfazlrwm.github.io/rategate/)** — interactive in-browser rate-limiter playground
-- [Architecture](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [API reference](docs/api-reference.md)
+- [Architecture](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [API reference](docs/api-reference.md) · [OpenAPI spec](api/openapi.yaml)
 - [ADR-0001: why token bucket is the default](docs/adr/0001-why-token-bucket-default.md)
 - [ADR-0002: Redis Lua scripts for atomicity](docs/adr/0002-redis-lua-scripts.md)
 - [ADR-0003: Redis Cluster via single-key Lua reuse](docs/adr/0003-redis-cluster-single-key-lua.md)

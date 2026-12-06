@@ -16,6 +16,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WASM filter for Envoy.
 - Head-to-head benchmarks against Stripe, Cloudflare, Upstash.
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- **Shared policy store** (`policy_store.backend: redis`). Policies live in
+  the limiter's Redis or Redis Cluster; admin API changes are written there
+  atomically and announced over Pub/Sub, and every instance re-reads the set
+  when notified and every `policy_store.resync_interval`. The config file
+  seeds an empty store once; afterwards restarts and reloads do not overwrite
+  API changes. Invalid stored entries are skipped, not fatal; an unreachable
+  store at startup falls back to the file's policies. New metric
+  `rategate_policy_syncs_total{result}`.
+- **OpenAPI 3.1 description** of the REST API (`api/openapi.yaml`), checked
+  against the server's registered routes by a test and linted in CI.
+
+### Fixed
+- **Admin API changes did not reach other replicas.** Policies were written
+  to the memory of the instance that served the request, so with several
+  replicas (the Helm chart's default is three) an API-created policy existed
+  on one pod and checks routed elsewhere failed with "unknown policy". Use
+  `policy_store.backend: redis` for API-managed policies; the default
+  (`local`) is unchanged, and the Helm chart's NOTES now warn when it runs
+  several replicas in local mode.
+
+### Testing
+- Two full instances sharing policies over miniredis (propagation through
+  Pub/Sub with the periodic resync disabled), over real Redis and over a real
+  Redis Cluster in CI, and on kind: a policy created through the Service is
+  served by every pod individually.
+
 ## [0.4.0] - 2026-12-06
 
 Operability release: the server behaves correctly under an orchestrator, is

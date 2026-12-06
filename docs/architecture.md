@@ -136,6 +136,31 @@ positive, and `cost <= limit`. Errors are classified:
 - `ErrStoreFailure` — the backend's fault: 500 / `Internal` with a generic
   message, or admitted when `store.fail_open` is set.
 
+## Policy management across instances
+
+Every instance keeps its policies in an in-memory registry, so the check path
+never leaves the process to resolve a policy name. Where that registry gets
+its contents depends on `policy_store.backend`:
+
+```mermaid
+flowchart LR
+  F[config file] -- SIGHUP / poll --> R1[(registry, instance 1)]
+  F -- SIGHUP / poll --> R2[(registry, instance 2)]
+  subgraph shared [policy_store: redis]
+    A[admin API on any instance] -- HSETNX / Lua / HDEL --> H[(Redis hash<br/>prefix:policies)]
+    A -- PUBLISH --> C{{prefix:policies:changed}}
+    C -- notify --> S1[resync instance 1]
+    C -- notify --> S2[resync instance 2]
+    H -- HGETALL --> S1 & S2
+  end
+```
+
+With `local`, the file feeds each registry and admin changes stay on one
+instance. With `redis`, writes go to the hash and a notification tells every
+instance to re-read it; a periodic resync covers lost notifications. A full
+re-read (rather than applying deltas) keeps ordering trivial: whichever load
+happens last wins, and loads on one instance are serialized.
+
 ## Cross-cutting transport concerns
 
 Both transports apply, outermost first: panic recovery, optional tracing

@@ -111,13 +111,12 @@ func (h *HTTPServer) handleCreatePolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.core.Policies().Create(body.toConfig()); err != nil {
+	if err := h.core.CreatePolicy(c.Request.Context(), body.toConfig()); err != nil {
 		h.core.recordAdminOp("create", "error")
-		c.JSON(adminStatusFor(err), gin.H{"error": err.Error()})
+		c.JSON(adminStatusFor(err), gin.H{"error": adminMessage(err)})
 		return
 	}
 	h.core.recordAdminOp("create", "success")
-	h.core.refreshPolicyCount()
 	c.JSON(http.StatusCreated, policyToJSON(body.toConfig()))
 }
 
@@ -151,9 +150,9 @@ func (h *HTTPServer) handleUpdatePolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name in body must match name in path"})
 		return
 	}
-	if err := h.core.Policies().Update(body.toConfig()); err != nil {
+	if err := h.core.UpdatePolicy(c.Request.Context(), body.toConfig()); err != nil {
 		h.core.recordAdminOp("update", "error")
-		c.JSON(adminStatusFor(err), gin.H{"error": err.Error()})
+		c.JSON(adminStatusFor(err), gin.H{"error": adminMessage(err)})
 		return
 	}
 	// Update does not change the policy count, so the gauge is not refreshed.
@@ -163,13 +162,12 @@ func (h *HTTPServer) handleUpdatePolicy(c *gin.Context) {
 
 func (h *HTTPServer) handleDeletePolicy(c *gin.Context) {
 	name := c.Param("name")
-	if err := h.core.Policies().Delete(name); err != nil {
+	if err := h.core.DeletePolicy(c.Request.Context(), name); err != nil {
 		h.core.recordAdminOp("delete", "error")
-		c.JSON(adminStatusFor(err), gin.H{"error": err.Error()})
+		c.JSON(adminStatusFor(err), gin.H{"error": adminMessage(err)})
 		return
 	}
 	h.core.recordAdminOp("delete", "success")
-	h.core.refreshPolicyCount()
 	c.Status(http.StatusNoContent)
 }
 
@@ -206,6 +204,15 @@ func (h *HTTPServer) handleResetKey(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"existed": existed})
 }
 
+// adminMessage is the error text returned to admin clients. Backend failures
+// get a generic message; the detail is in the server log.
+func adminMessage(err error) string {
+	if errors.Is(err, ErrStoreFailure) {
+		return ErrStoreFailure.Error()
+	}
+	return err.Error()
+}
+
 // adminStatusFor maps an admin.Registry / config.PolicyConfig validation error
 // to the appropriate HTTP status. Validation errors are 400 (bad request);
 // ErrPolicyExists is 409 (conflict); ErrPolicyNotFound is 404. Anything else
@@ -218,6 +225,9 @@ func adminStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.As(err, &notFoundErr):
 		return http.StatusNotFound
+	case errors.Is(err, ErrStoreFailure):
+		// The shared policy store is unreachable; retrying later can work.
+		return http.StatusServiceUnavailable
 	default:
 		// PolicyConfig.Validate() returns plain fmt.Errorf messages for
 		// bad input (missing name, non-positive limit, unknown algorithm,

@@ -8,6 +8,13 @@ Try it:
   curl -s -X POST localhost:8080/v1/check -H 'content-type: application/json' \
     {{- if include "rategate.useSecret" . }} -H "x-api-key: $API_KEY" \{{ end }}
     -d '{"key":"user:1","limit_name":"{{ with .Values.config.policies }}{{ (index . 0).name }}{{ else }}POLICY{{ end }}"}'
+{{- if and (gt (int .Values.replicaCount) 1) (ne (default "local" .Values.config.policy_store.backend) "redis") }}
+
+NOTE: policies come from the config file (policy_store.backend=local). Admin
+API changes would reach only one of the {{ .Values.replicaCount }} pods; edit
+config.policies instead, or set config.policy_store.backend=redis to manage
+policies through the API.
+{{- end }}
 {{- if not (include "rategate.useSecret" .) }}
 
 WARNING: no API keys are configured, so the check and admin APIs are

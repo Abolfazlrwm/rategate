@@ -194,6 +194,11 @@ rate-limit key is never recorded.
 ## Admin REST API
 
 Policies can be managed at runtime (no restart) under `/v1/admin/policies`.
+With `policy_store.backend: redis` changes reach every instance; with the
+default `local` they apply only to the instance that serves the request (see
+[CONFIGURATION](CONFIGURATION.md#where-policies-live-policy_store)). The
+OpenAPI 3.1 description of the REST API is in
+[`api/openapi.yaml`](../api/openapi.yaml).
 These endpoints are gated by `server.admin_api_key` when set (falling back to
 `server.api_key`); see [Authentication](#authentication). Mutations are applied
 to a thread-safe registry and
