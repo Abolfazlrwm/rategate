@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,7 +53,9 @@ func WithHTTPClient(h *http.Client) HTTPOption {
 // NewHTTPClient returns an HTTPClient targeting baseURL.
 func NewHTTPClient(baseURL string, opts ...HTTPOption) *HTTPClient {
 	c := &HTTPClient{
-		baseURL: baseURL,
+		// Trailing slashes would produce "//v1/check", which some routers
+		// (including Gin with redirects disabled) answer with 404/301.
+		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    &http.Client{Timeout: 2 * time.Second},
 	}
 	for _, o := range opts {
