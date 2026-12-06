@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY . .
 
 # Build args for version stamping (injected via -ldflags).
-ARG VERSION=v0.2.1
+ARG VERSION=v0.3.0
 ARG COMMIT=unknown
 ARG BUILD_DATE
 

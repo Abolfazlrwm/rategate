@@ -16,10 +16,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
+	"net"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/Abolfazlrwm/rategate/internal/store"
 )
 
 // Defaults centralize the default values applied before env/file loading.
@@ -77,6 +82,64 @@ type ServerConfig struct {
 	// ReadTimeout / WriteTimeout bound the REST handlers.
 	ReadTimeout  time.Duration `mapstructure:"read_timeout"`
 	WriteTimeout time.Duration `mapstructure:"write_timeout"`
+
+	// IdleTimeout bounds how long an idle keep-alive REST connection is
+	// kept open. Zero falls back to 60s.
+	IdleTimeout time.Duration `mapstructure:"idle_timeout"`
+
+	// RequireNamedPolicies, when true, rejects check requests that do not
+	// reference a configured policy via limit_name (400 / InvalidArgument).
+	// By default clients may send inline parameters (algorithm, limit,
+	// refill_per_second, window_ms) — which means a client chooses its own
+	// limit. Enable this when check clients are not fully trusted so that
+	// limits are owned by operators (config file or admin API).
+	RequireNamedPolicies bool `mapstructure:"require_named_policies"`
+
+	// MaxKeyLength caps the rate-limit key size in bytes (both transports).
+	// Keys are stored per unique value in memory or Redis, so unbounded keys
+	// are a memory-exhaustion vector. Zero falls back to 1024.
+	MaxKeyLength int `mapstructure:"max_key_length"`
+
+	// MaxRequestBytes caps REST request bodies and inbound gRPC messages.
+	// Zero falls back to 64 KiB.
+	MaxRequestBytes int64 `mapstructure:"max_request_bytes"`
+
+	// TrustedProxies lists proxy IPs/CIDRs whose X-Forwarded-For /
+	// X-Real-IP headers are believed when determining the client IP that is
+	// logged. Empty (default) trusts no proxy, so the logged client_ip is
+	// the TCP peer and cannot be spoofed with a header.
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
+}
+
+// Defaults applied when the corresponding ServerConfig field is zero.
+const (
+	DefaultIdleTimeout     = 60 * time.Second
+	DefaultMaxKeyLength    = 1024
+	DefaultMaxRequestBytes = 64 << 10
+)
+
+// EffectiveMaxKeyLength returns MaxKeyLength, or the default when unset.
+func (s ServerConfig) EffectiveMaxKeyLength() int {
+	if s.MaxKeyLength > 0 {
+		return s.MaxKeyLength
+	}
+	return DefaultMaxKeyLength
+}
+
+// EffectiveMaxRequestBytes returns MaxRequestBytes, or the default when unset.
+func (s ServerConfig) EffectiveMaxRequestBytes() int64 {
+	if s.MaxRequestBytes > 0 {
+		return s.MaxRequestBytes
+	}
+	return DefaultMaxRequestBytes
+}
+
+// EffectiveIdleTimeout returns IdleTimeout, or the default when unset.
+func (s ServerConfig) EffectiveIdleTimeout() time.Duration {
+	if s.IdleTimeout > 0 {
+		return s.IdleTimeout
+	}
+	return DefaultIdleTimeout
 }
 
 // StoreConfig selects the persistence backend.
@@ -180,8 +243,8 @@ func (p PolicyConfig) Validate() error {
 	}
 	switch p.Algorithm {
 	case "tokenbucket":
-		if p.RefillPerSecond <= 0 {
-			return fmt.Errorf("policy %q: refill_per_second must be > 0 for tokenbucket", p.Name)
+		if p.RefillPerSecond <= 0 || math.IsNaN(p.RefillPerSecond) || math.IsInf(p.RefillPerSecond, 0) {
+			return fmt.Errorf("policy %q: refill_per_second must be a finite number > 0 for tokenbucket", p.Name)
 		}
 	case "slidingwindow":
 		if p.Window <= 0 {
@@ -199,10 +262,20 @@ func (p PolicyConfig) Validate() error {
 
 // ObservabilityConfig toggles metrics/tracing.
 type ObservabilityConfig struct {
-	MetricsEnabled bool   `mapstructure:"metrics_enabled"`
+	// MetricsEnabled exposes Prometheus metrics at GET /metrics. When false
+	// the route is not registered and no metrics are recorded.
+	MetricsEnabled bool `mapstructure:"metrics_enabled"`
+
+	// TracingEnabled turns on OpenTelemetry tracing: spans for every check
+	// and admin call, exported over OTLP/gRPC to OTLPEndpoint, with W3C
+	// traceparent propagation on both transports. Requires OTLPEndpoint.
 	TracingEnabled bool   `mapstructure:"tracing_enabled"`
 	OTLPEndpoint   string `mapstructure:"otlp_endpoint"`
 	ServiceName    string `mapstructure:"service_name"`
+
+	// TraceSampleRatio is the fraction of root traces sampled, in [0, 1].
+	// Requests carrying a sampled traceparent are always recorded.
+	TraceSampleRatio float64 `mapstructure:"trace_sample_ratio"`
 }
 
 // LogConfig controls structured logging.
@@ -225,6 +298,11 @@ func New() *viper.Viper {
 	v.SetDefault("server.admin_api_key", "") // empty => admin falls back to server.api_key
 	v.SetDefault("server.read_timeout", 5*time.Second)
 	v.SetDefault("server.write_timeout", 5*time.Second)
+	v.SetDefault("server.idle_timeout", DefaultIdleTimeout)
+	v.SetDefault("server.require_named_policies", false)
+	v.SetDefault("server.max_key_length", DefaultMaxKeyLength)
+	v.SetDefault("server.max_request_bytes", DefaultMaxRequestBytes)
+	v.SetDefault("server.trusted_proxies", []string{})
 
 	v.SetDefault("store.backend", DefaultStoreBackend)
 	v.SetDefault("store.default_algorithm", DefaultAlgorithm)
@@ -258,6 +336,7 @@ func New() *viper.Viper {
 	v.SetDefault("observability.tracing_enabled", DefaultTracingEnabled)
 	v.SetDefault("observability.otlp_endpoint", "")
 	v.SetDefault("observability.service_name", "rategate")
+	v.SetDefault("observability.trace_sample_ratio", 0.1)
 
 	v.SetDefault("log.level", DefaultLogLevel)
 	v.SetDefault("log.format", "json")
@@ -300,6 +379,30 @@ func Load(v *viper.Viper) (*Config, error) {
 
 // Validate checks the resolved config for internal consistency.
 func (c *Config) Validate() error {
+	if err := c.validateStore(); err != nil {
+		return err
+	}
+	if err := c.validateServer(); err != nil {
+		return err
+	}
+	if err := c.validateObservability(); err != nil {
+		return err
+	}
+	return c.validatePolicies()
+}
+
+func (c *Config) validateObservability() error {
+	o := c.Observability
+	if o.TracingEnabled && o.OTLPEndpoint == "" {
+		return fmt.Errorf("observability.tracing_enabled=true requires observability.otlp_endpoint")
+	}
+	if o.TraceSampleRatio < 0 || o.TraceSampleRatio > 1 || math.IsNaN(o.TraceSampleRatio) {
+		return fmt.Errorf("observability.trace_sample_ratio must be within [0, 1], got %v", o.TraceSampleRatio)
+	}
+	return nil
+}
+
+func (c *Config) validateStore() error {
 	switch c.Store.Backend {
 	case "memory", "redis", "redis-cluster":
 	default:
@@ -313,16 +416,68 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("invalid store.default_algorithm %q: want tokenbucket|slidingwindow|adaptive", c.Store.DefaultAlgorithm)
 	}
+	if !BackendSupports(c.Store.Backend, c.Store.DefaultAlgorithm) {
+		return fmt.Errorf("store.default_algorithm %q is not supported by store.backend %q (supported: %s)",
+			c.Store.DefaultAlgorithm, c.Store.Backend, strings.Join(store.SupportedAlgorithms(c.Store.Backend), ", "))
+	}
+	return nil
+}
+
+func (c *Config) validateServer() error {
 	if c.Server.GRPCPort < 0 || c.Server.GRPCPort > 65535 {
 		return fmt.Errorf("invalid server.grpc_port %d", c.Server.GRPCPort)
 	}
 	if c.Server.RESTPort < 0 || c.Server.RESTPort > 65535 {
 		return fmt.Errorf("invalid server.rest_port %d", c.Server.RESTPort)
 	}
+	if c.Server.ReadTimeout < 0 || c.Server.WriteTimeout < 0 || c.Server.IdleTimeout < 0 {
+		return fmt.Errorf("server.read_timeout, write_timeout and idle_timeout must not be negative")
+	}
+	if c.Server.MaxKeyLength < 0 || c.Server.MaxRequestBytes < 0 {
+		return fmt.Errorf("server.max_key_length and server.max_request_bytes must not be negative")
+	}
+	for _, p := range c.Server.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				return fmt.Errorf("server.trusted_proxies: %q is not an IP address or CIDR", p)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Config) validatePolicies() error {
+	seen := make(map[string]bool, len(c.Policies))
 	for i, p := range c.Policies {
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("policies[%d]: %w", i, err)
 		}
+		if err := p.ValidateForBackend(c.Store.Backend); err != nil {
+			return fmt.Errorf("policies[%d]: %w", i, err)
+		}
+		// PolicyMap is keyed by name, so a duplicate would silently drop
+		// all but the last definition.
+		if seen[p.Name] {
+			return fmt.Errorf("policies[%d]: duplicate policy name %q", i, p.Name)
+		}
+		seen[p.Name] = true
+	}
+	return nil
+}
+
+// BackendSupports reports whether the store backend can evaluate algo. The
+// adaptive (AIMD) limiter is implemented by the memory store only; the Redis
+// backends implement token bucket and sliding window (ADR-0004).
+func BackendSupports(backend, algo string) bool {
+	return slices.Contains(store.SupportedAlgorithms(backend), algo)
+}
+
+// ValidateForBackend rejects a policy whose algorithm the backend cannot run.
+// Without it, such a policy loads (or is created via the admin API) fine and
+// then fails every check that references it.
+func (p PolicyConfig) ValidateForBackend(backend string) error {
+	if !BackendSupports(backend, p.Algorithm) {
+		return fmt.Errorf("policy %q: algorithm %q is not supported by store backend %q", p.Name, p.Algorithm, backend)
 	}
 	return nil
 }

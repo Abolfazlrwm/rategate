@@ -58,6 +58,10 @@ func NewMemoryStore(opts MemoryOptions) *MemoryStore {
 	}
 }
 
+// Supports implements [AlgorithmSupporter]: the memory store implements every
+// algorithm.
+func (m *MemoryStore) Supports(algo string) bool { return backendSupports("memory", algo) }
+
 // Name implements [Store]. Returns "memory".
 func (m *MemoryStore) Name() string { return "memory" }
 
@@ -73,6 +77,20 @@ func (m *MemoryStore) Check(_ context.Context, algo, key string, policy algorith
 		return m.adaptive.Check(key, policy, now)
 	default:
 		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, ErrUnknownAlgorithm{Algo: algo}
+	}
+}
+
+// ResetKey implements [KeyResetter].
+func (m *MemoryStore) ResetKey(_ context.Context, algo, key string) (bool, error) {
+	switch algo {
+	case algorithms.AlgorithmTokenBucket:
+		return m.tokenBucket.Forget(key), nil
+	case algorithms.AlgorithmSlidingWindow:
+		return m.slidingWindow.Forget(key), nil
+	case algorithms.AlgorithmAdaptive:
+		return m.adaptive.Forget(key), nil
+	default:
+		return false, ErrUnknownAlgorithm{Algo: algo}
 	}
 }
 

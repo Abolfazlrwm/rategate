@@ -4,6 +4,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -12,16 +13,42 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// apiKeyMatches compares a presented credential with the configured one in
+// constant time. A plain `==` short-circuits on the first differing byte,
+// which lets an attacker recover the key byte-by-byte from response timings.
+// subtle.ConstantTimeCompare's running time depends only on the lengths of
+// its inputs, so at most the configured key's length is observable — never
+// its content (use long random keys; their length does not aid guessing).
+func apiKeyMatches(got, expected string) bool {
+	if got == "" || expected == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+}
+
 // AuthMiddleware rejects requests that don't carry `x-api-key: <expected>`.
 // When expected is empty the middleware is a no-op (the caller shouldn't
 // install it — see HTTPServer.Engine).
 func AuthMiddleware(expected string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		got := c.GetHeader("x-api-key")
-		if got == "" || got != expected {
+		if !apiKeyMatches(c.GetHeader("x-api-key"), expected) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or missing api key"})
 			return
 		}
+		c.Next()
+	}
+}
+
+// BodyLimitMiddleware caps request bodies at maxBytes. Reads beyond the cap
+// fail, so JSON binding returns an error and the handler answers 400 instead
+// of buffering an arbitrarily large payload into memory.
+func BodyLimitMiddleware(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.ContentLength > maxBytes {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
 		c.Next()
 	}
 }

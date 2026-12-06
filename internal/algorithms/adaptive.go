@@ -164,14 +164,17 @@ func (a *AdaptiveLimiter) Check(key string, policy Policy, now time.Time) (Decis
 	// further floor guard is needed (or reachable).
 	effLimit := int64(st.limit)
 
-	allowed := st.count < effLimit
+	// Counters are in units (cost), so demand is measured by weight: a
+	// burst of heavy requests grows headroom like many light ones would.
+	cost := policy.Units()
+	allowed := st.count+cost <= effLimit
 	var remaining int64
 	if allowed {
-		st.count++
+		st.count += cost
 		remaining = effLimit - st.count
 	} else {
-		st.rejects++
-		remaining = 0
+		st.rejects += cost
+		remaining = max(0, effLimit-st.count)
 	}
 
 	d := Decision{
@@ -207,6 +210,18 @@ func (a *AdaptiveLimiter) Reset() {
 		s.states = make(map[string]*alState)
 		s.mu.Unlock()
 	}
+}
+
+// Forget drops the state for one key and reports whether any existed. The
+// next Check for the key starts fresh (a full bucket / empty window / the
+// policy floor). Used by the admin "reset key" operation.
+func (a *AdaptiveLimiter) Forget(key string) bool {
+	shard := a.shardFor(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	_, ok := shard.states[key]
+	delete(shard.states, key)
+	return ok
 }
 
 // Sweep evicts adaptive state for keys idle longer than `idle` (measured from

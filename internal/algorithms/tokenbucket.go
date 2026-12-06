@@ -11,7 +11,6 @@ package algorithms
 
 import (
 	"hash/fnv"
-	"math"
 	"sync"
 	"time"
 )
@@ -57,8 +56,8 @@ func (t *TokenBucket) Name() string { return AlgorithmTokenBucket }
 // Check implements [Algorithm].
 //
 // The policy's Limit is the bucket capacity (burst size); RefillPerSecond
-// is the steady-state refill rate. A Check consumes exactly one token if
-// available.
+// is the steady-state refill rate. A Check consumes policy.Units() tokens
+// (1 unless a cost is given) if that many are available, else none.
 //
 // The clock is `now`, supplied by the caller so tests can be deterministic.
 // In production the server injects time.Now().
@@ -78,18 +77,26 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 		shard.buckets[key] = b
 	}
 
-	// Lazy refill: add tokens proportional to elapsed time since lastFill,
-	// capped at capacity. Use sub-second precision.
+	// Lazy refill: add tokens proportional to elapsed time since lastFill.
+	// Use sub-second precision.
 	elapsed := now.Sub(b.lastFill).Seconds()
 	if elapsed > 0 {
-		refill := elapsed * policy.RefillPerSecond
-		b.tokens = math.Min(float64(policy.Limit), b.tokens+refill)
+		b.tokens += elapsed * policy.RefillPerSecond
 		b.lastFill = now
 	}
+	// Cap at capacity unconditionally, not only after a refill: when an
+	// operator lowers a policy's limit, a bucket checked again within the
+	// same instant must not keep (and spend) tokens above the new capacity.
+	// (A plain comparison rather than math.Min: this runs on every check and
+	// NaN/signed-zero handling is unnecessary — inputs are validated finite.)
+	if limit := float64(policy.Limit); b.tokens > limit {
+		b.tokens = limit
+	}
 
-	allowed := b.tokens >= 1.0
+	cost := float64(policy.Units())
+	allowed := b.tokens >= cost
 	if allowed {
-		b.tokens -= 1.0
+		b.tokens -= cost
 	}
 	// When denied, do not move lastFill forward; the partial refill above
 	// already happened and the caller should wait until a full token is
@@ -110,9 +117,9 @@ func (t *TokenBucket) Check(key string, policy Policy, now time.Time) (Decision,
 		ResetAt:   resetAt,
 	}
 	if !allowed {
-		// Time until one token is available. When denied b.tokens < 1.0, so
-		// (1 - b.tokens) > 0 and secs > 0 — no clamp needed.
-		secs := (1.0 - b.tokens) / policy.RefillPerSecond
+		// Time until `cost` tokens are available. When denied
+		// b.tokens < cost, so (cost - b.tokens) > 0 and secs > 0.
+		secs := (cost - b.tokens) / policy.RefillPerSecond
 		d.RetryAfter = time.Duration(secs * float64(time.Second))
 	}
 	return d, nil
@@ -134,6 +141,18 @@ func (t *TokenBucket) Reset() {
 		s.buckets = make(map[string]*tbState)
 		s.mu.Unlock()
 	}
+}
+
+// Forget drops the state for one key and reports whether any existed. The
+// next Check for the key starts fresh (a full bucket / empty window / the
+// policy floor). Used by the admin "reset key" operation.
+func (t *TokenBucket) Forget(key string) bool {
+	shard := t.shardFor(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	_, ok := shard.buckets[key]
+	delete(shard.buckets, key)
+	return ok
 }
 
 // Sweep evicts bucket state for keys idle longer than `idle` (measured from

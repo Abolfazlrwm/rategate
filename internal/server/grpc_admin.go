@@ -12,7 +12,6 @@ package server
 import (
 	"context"
 	"errors"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,6 +40,24 @@ func NewGRPCAdminServer(core *Server) *GRPCAdminServer {
 // health) so one gRPC server serves both the check and admin APIs.
 func (a *GRPCAdminServer) RegisterServer(s *grpc.Server) {
 	pb.RegisterAdminServiceServer(s, a)
+}
+
+// ResetKey implements pb.AdminServiceServer.
+func (a *GRPCAdminServer) ResetKey(ctx context.Context, req *pb.ResetKeyRequest) (*pb.ResetKeyResponse, error) {
+	existed, err := a.core.ResetKey(ctx, req.GetKey(), req.GetAlgorithm())
+	if err != nil {
+		a.core.recordAdminOp("reset_key", "error")
+		switch {
+		case errors.Is(err, ErrInvalidArgument):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, ErrNotSupported):
+			return nil, status.Error(codes.Unimplemented, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, ErrStoreFailure.Error())
+		}
+	}
+	a.core.recordAdminOp("reset_key", "success")
+	return &pb.ResetKeyResponse{Existed: existed}, nil
 }
 
 // ListPolicies implements pb.AdminServiceServer.
@@ -136,7 +153,7 @@ func policyFromProto(p *pb.Policy) config.PolicyConfig {
 		Algorithm:       p.GetAlgorithm(),
 		Limit:           p.GetLimit(),
 		RefillPerSecond: p.GetRefillPerSecond(),
-		Window:          time.Duration(p.GetWindowMs()) * time.Millisecond,
+		Window:          durationFromMs(p.GetWindowMs()),
 	}
 }
 

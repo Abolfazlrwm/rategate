@@ -30,15 +30,18 @@ Please include:
 
 ## Supported Versions
 
-The current `0.2.x` release line (including `main`) receives security
-fixes. The previous `0.1.x` line and older versions are unsupported.
+The current `0.3.x` release line (including `main`) receives security
+fixes. `0.2.x` is affected by the fail-open bypass and middleware
+enforcement issues fixed in `0.3.0` (see the changelog) — upgrade. The
+`0.1.x` line and older versions are unsupported.
 Pin to a specific patch version in production and watch
 [releases](https://github.com/Abolfazlrwm/rategate/releases) and
 [security advisories](https://github.com/Abolfazlrwm/rategate/security/advisories).
 
 | Version | Supported | Notes |
 | ------- | :-------: | ---- |
-| `0.2.x` | ✅ | current release and development line |
+| `0.3.x` | ✅ | current release and development line |
+| `0.2.x` | ❌ | upgrade to `0.3.x` (security fixes) |
 | `0.1.x` | ❌ | upgrade required |
 | `< 0.1.0` | ❌ | upgrade required |
 
@@ -66,6 +69,12 @@ Out of scope (report to the upstream project instead):
   `server.admin_api_key` to a separate strong value for policy CRUD.
   If the admin key is empty it falls back to `api_key`, so the two roles
   are only separated when both are explicitly configured.
+- **Use `server.require_named_policies: true` when check clients are not
+  fully trusted.** Otherwise a client can send an inline policy and pick its
+  own limit. Keep `server.max_key_length` / `server.max_request_bytes` at
+  their defaults or lower to bound per-key memory and request sizes.
+- **Set `server.trusted_proxies`** only to the proxies you operate, so the
+  logged client IP cannot be spoofed with `X-Forwarded-For`.
 - **Leave `store.fail_open` at `false`** (the default) unless you have
   explicitly accepted the availability-over-safety tradeoff. Fail-open admits
   traffic when the store is unreachable, which means an unbounded burst during

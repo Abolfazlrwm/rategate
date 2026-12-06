@@ -18,8 +18,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,9 +33,14 @@ import (
 // tokenBucketScript implements an atomic token-bucket check in Lua.
 //
 // KEYS[1] = the bucket hash key
-// ARGV    = [capacity, refill_per_second (as string), now_ms]
+// ARGV    = [capacity, refill_per_second (as string), now_ms, cost]
 //
-// Returns: {allowed (0/1), remaining (int), retry_after_ms (int)}
+// Returns: {allowed (0/1), tokens (number-string, fractional), retry_after_ms}
+//
+// The fractional token count (rather than a floored "remaining") lets the Go
+// side compute an exact ResetAt, the same way the in-memory bucket does.
+// Numbers are returned as strings and parsed with strconv.ParseFloat because
+// Lua's tostring switches to exponent notation for large values ("1e+15").
 //
 // The script is atomic because Redis executes EVAL single-threaded.
 var tokenBucketScript = redis.NewScript(`
@@ -43,6 +49,7 @@ local key       = KEYS[1]
 local capacity  = tonumber(ARGV[1])
 local refill    = tonumber(ARGV[2])
 local now_ms    = tonumber(ARGV[3])
+local cost      = tonumber(ARGV[4])
 
 local state = redis.call('HMGET', key, 'tokens', 'last')
 local tokens = tonumber(state[1])
@@ -53,23 +60,25 @@ if tokens == nil then
   last   = now_ms
 end
 
--- Refill: elapsed in seconds, capped at capacity.
+-- Refill: elapsed in seconds.
 local elapsed_ms = now_ms - last
 if elapsed_ms > 0 then
   local elapsed_sec = elapsed_ms / 1000.0
   tokens = tokens + elapsed_sec * refill
-  if tokens > capacity then tokens = capacity end
   last = now_ms
 end
+-- Cap at capacity unconditionally: this also clamps a bucket whose policy
+-- limit was lowered since the state was written (even with no time elapsed).
+if tokens > capacity then tokens = capacity end
 
 local allowed = 0
 local retry_after_ms = 0
-if tokens >= 1.0 then
-  tokens = tokens - 1.0
+if tokens >= cost then
+  tokens = tokens - cost
   allowed = 1
 else
-  -- time until 1 token available, in ms
-  local need = 1.0 - tokens
+  -- time until 'cost' tokens are available, in ms
+  local need = cost - tokens
   retry_after_ms = math.ceil((need / refill) * 1000.0)
 end
 
@@ -80,13 +89,16 @@ redis.call('HMSET', key, 'tokens', tostring(tokens), 'last', tostring(last))
 local ttl_sec = math.ceil(capacity / refill) + 60
 redis.call('EXPIRE', key, ttl_sec)
 
-return {allowed, tostring(math.floor(tokens)), tostring(retry_after_ms)}
+return {allowed, tostring(tokens), tostring(retry_after_ms)}
 `)
 
 // slidingWindowScript implements an atomic exact sliding-window check in Lua.
 //
 // KEYS[1] = the sorted-set key
-// ARGV    = [limit, window_ms, now_ms, member_id (unique per request)]
+// ARGV    = [limit, window_ms, now_ms, member_id (unique per request), cost]
+//
+// A request of cost N adds N members (member_id:1..N), so the window holds one
+// member per consumed unit and ZCARD stays the unit count.
 //
 // Returns: {allowed (0/1), remaining (int), retry_after_ms (int)}
 var slidingWindowScript = redis.NewScript(`
@@ -95,6 +107,7 @@ local limit     = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
 local now_ms    = tonumber(ARGV[3])
 local member    = ARGV[4]
+local cost      = tonumber(ARGV[5])
 
 -- Drop expired members.
 local cutoff = now_ms - window_ms
@@ -104,15 +117,28 @@ local count = redis.call('ZCARD', key)
 local allowed = 0
 local retry_after_ms = 0
 
-if count < limit then
-  redis.call('ZADD', key, now_ms, member)
-  count = count + 1
+if count + cost <= limit then
+  -- Add one member per unit, batched to stay well under Lua's unpack limit.
+  local args = {}
+  for i = 1, cost do
+    args[#args + 1] = now_ms
+    args[#args + 1] = member .. ':' .. i
+    if #args >= 1000 then
+      redis.call('ZADD', key, unpack(args))
+      args = {}
+    end
+  end
+  if #args > 0 then redis.call('ZADD', key, unpack(args)) end
+  count = count + cost
   allowed = 1
 else
-  -- Oldest member's score is the earliest expiry.
-  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-  if oldest[2] ~= nil then
-    local expire_ms = tonumber(oldest[2]) + window_ms
+  -- 'need' of the oldest units must age out before this request fits
+  -- (1 <= need <= count because cost <= limit). The need-th oldest member's
+  -- score is when that happens.
+  local need = count + cost - limit
+  local nth = redis.call('ZRANGE', key, need - 1, need - 1, 'WITHSCORES')
+  if nth[2] ~= nil then
+    local expire_ms = tonumber(nth[2]) + window_ms
     retry_after_ms = expire_ms - now_ms
     if retry_after_ms < 0 then retry_after_ms = 0 end
   end
@@ -174,6 +200,11 @@ func NewRedisStoreWithClient(rdb redis.Cmdable, keyPrefix string) *RedisStore {
 	return &RedisStore{rdb: rdb, tb: tokenBucketScript, sw: slidingWindowScript, keyPrefix: keyPrefix}
 }
 
+// Supports implements [AlgorithmSupporter]. The Redis scripts implement token
+// bucket and sliding window; the adaptive limiter is memory-only (ADR-0004).
+// ClusterStore inherits this via embedding.
+func (r *RedisStore) Supports(algo string) bool { return backendSupports("redis", algo) }
+
 // Name implements [Store]. Returns "redis".
 func (r *RedisStore) Name() string { return "redis" }
 
@@ -198,6 +229,7 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 			policy.Limit,
 			fmt.Sprintf("%g", policy.RefillPerSecond),
 			nowMs,
+			policy.Units(),
 		).Result()
 		if err != nil {
 			return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, fmt.Errorf("redis tokenbucket eval: %w", err)
@@ -218,6 +250,7 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 			policy.Window.Milliseconds(),
 			nowMs,
 			member,
+			policy.Units(),
 		).Result()
 		if err != nil {
 			return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, fmt.Errorf("redis slidingwindow eval: %w", err)
@@ -229,77 +262,93 @@ func (r *RedisStore) Check(ctx context.Context, algo, key string, policy algorit
 	}
 }
 
-// parseTokenBucketResult converts the Lua return array into a Decision.
-func parseTokenBucketResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
+// luaNumber parses one element of a Lua reply. Redis converts Lua integers
+// to int64 and strings stay strings; we return numbers as strings from the
+// scripts so fractional and large values survive intact.
+func luaNumber(v any) (float64, error) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), nil
+	case string:
+		f, err := strconv.ParseFloat(x, 64)
+		if err != nil {
+			return 0, fmt.Errorf("bad numeric reply %q: %w", x, err)
+		}
+		return f, nil
+	default:
+		return 0, fmt.Errorf("unexpected reply element type %T", v)
+	}
+}
+
+// parseLuaReply decodes the {allowed, value, retry_after_ms} triple both
+// scripts return.
+func parseLuaReply(res any, script string) (allowed bool, value float64, retry time.Duration, err error) {
 	arr, ok := res.([]any)
 	if !ok || len(arr) < 3 {
-		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, errors.New("redis tokenbucket: malformed result")
+		return false, 0, 0, fmt.Errorf("redis %s: malformed result", script)
 	}
-	allowedIface := arr[0]
-	remainingStr, _ := arr[1].(string)
-	retryStr, _ := arr[2].(string)
-
-	allowed := false
-	switch v := allowedIface.(type) {
-	case int64:
-		allowed = v == 1
-	case string:
-		allowed = v == "1"
+	nums := [3]float64{}
+	for i := range nums {
+		if nums[i], err = luaNumber(arr[i]); err != nil {
+			return false, 0, 0, fmt.Errorf("redis %s: %w", script, err)
+		}
 	}
+	return nums[0] == 1, nums[1], time.Duration(nums[2] * float64(time.Millisecond)), nil
+}
 
-	var remaining int64
-	_, _ = fmt.Sscanf(remainingStr, "%d", &remaining)
-	var retryMs int64
-	_, _ = fmt.Sscanf(retryStr, "%d", &retryMs)
-
+// parseTokenBucketResult converts the Lua return array into a Decision.
+func parseTokenBucketResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
+	allowed, tokens, retry, err := parseLuaReply(res, "tokenbucket")
+	if err != nil {
+		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, err
+	}
+	tokens = math.Max(0, math.Min(tokens, float64(policy.Limit)))
+	// ResetAt: when the bucket is full again from its current level, exactly
+	// as the in-memory TokenBucket computes it.
+	secondsToFull := (float64(policy.Limit) - tokens) / policy.RefillPerSecond
 	d := algorithms.Decision{
 		Allowed:   allowed,
-		Remaining: remaining,
+		Remaining: int64(math.Floor(tokens)),
 		Limit:     policy.Limit,
-		ResetAt:   now.Add(time.Duration(float64(policy.Limit)/policy.RefillPerSecond) * time.Second),
+		ResetAt:   now.Add(time.Duration(secondsToFull * float64(time.Second))),
 	}
-	if !allowed && retryMs > 0 {
-		d.RetryAfter = time.Duration(retryMs) * time.Millisecond
+	if !allowed && retry > 0 {
+		d.RetryAfter = retry
 	}
 	return d, nil
 }
 
 // parseSlidingWindowResult converts the Lua return array into a Decision.
 func parseSlidingWindowResult(res any, policy algorithms.Policy, now time.Time) (algorithms.Decision, error) {
-	arr, ok := res.([]any)
-	if !ok || len(arr) < 3 {
-		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, errors.New("redis slidingwindow: malformed result")
+	allowed, remaining, retry, err := parseLuaReply(res, "slidingwindow")
+	if err != nil {
+		return algorithms.Decision{Allowed: false, Limit: policy.Limit, ResetAt: now}, err
 	}
-	allowedIface := arr[0]
-	remainingStr, _ := arr[1].(string)
-	retryStr, _ := arr[2].(string)
-
-	allowed := false
-	switch v := allowedIface.(type) {
-	case int64:
-		allowed = v == 1
-	case string:
-		allowed = v == "1"
-	}
-
-	var remaining int64
-	_, _ = fmt.Sscanf(remainingStr, "%d", &remaining)
-	if remaining < 0 {
-		remaining = 0
-	}
-	var retryMs int64
-	_, _ = fmt.Sscanf(retryStr, "%d", &retryMs)
-
 	d := algorithms.Decision{
-		Allowed:   allowed,
-		Remaining: remaining,
+		Allowed: allowed,
+		// remaining can be negative when the limit was lowered below the
+		// number of events already in the window.
+		Remaining: int64(math.Max(0, remaining)),
 		Limit:     policy.Limit,
 		ResetAt:   now.Add(policy.Window),
 	}
-	if !allowed && retryMs > 0 {
-		d.RetryAfter = time.Duration(retryMs) * time.Millisecond
+	if !allowed && retry > 0 {
+		d.RetryAfter = retry
 	}
 	return d, nil
+}
+
+// ResetKey implements [KeyResetter] with a single-key DEL, so it is
+// cluster-safe (ClusterStore inherits it).
+func (r *RedisStore) ResetKey(ctx context.Context, algo, key string) (bool, error) {
+	if !r.Supports(algo) {
+		return false, ErrUnknownAlgorithm{Algo: algo}
+	}
+	n, err := r.rdb.Del(ctx, r.prefixed(algo, key)).Result()
+	if err != nil {
+		return false, fmt.Errorf("redis reset %s: %w", algo, err)
+	}
+	return n > 0, nil
 }
 
 // prefixed builds the full Redis key for an algorithm+key pair.

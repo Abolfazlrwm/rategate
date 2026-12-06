@@ -7,16 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- `make lint` now installs golangci-lint v2.15.0, matching the v2 configuration and CI gate.
-
-### Security
-
-- Clarify that an empty `server.api_key` disables check authentication and
-  that an unset `server.admin_api_key` falls back to the check key; operators
-  are instructed to configure distinct secrets before exposing the service.
-- Update the supported-version table to match the shipped `0.2.2` release line; the previous `0.1.0` entry is no longer described as the latest tagged release.
-
 ### Planned (Phase 3)
 - Per-tenant quotas with serial enforcement (multi-tenancy).
 - gRPC streaming for live rate-limit decision observation.
@@ -25,6 +15,125 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HCL-based policy configuration.
 - WASM filter for Envoy.
 - Head-to-head benchmarks against Stripe, Cloudflare, Upstash.
+
+## [0.3.0] - 2026-12-06
+
+An engineering audit release. Every fix below was reproduced with a failing
+test before it was changed. **Upgrading from 0.2.x is strongly recommended**
+— see *Security* and *Upgrade notes*.
+
+### Security
+- **Fail-open bypass of the limiter.** With `store.fail_open: true`, any
+  client could skip rate limiting entirely by sending an inline policy with
+  `limit: 0`, a zero/NaN refill rate, or an unknown algorithm: the resulting
+  validation error was treated like a store outage and the request admitted.
+  Requests are now resolved and validated before the store is consulted;
+  input errors (`ErrInvalidArgument`) are always rejected and never failed
+  open. Only genuine store failures (`ErrStoreFailure`) are.
+- **Middleware admitted every request when used with the HTTP client**
+  (regression in 0.2.2). `client.HTTPClient` reports a denial as an
+  `*HTTPError` (HTTP 429) and `GinMiddleware` / `StdlibMiddleware` treated
+  every error as an outage and failed open. Denials are now recognized via
+  the new `client.DeniedDecision`.
+- **Limit evasion by reconnecting.** The middleware's default key was
+  `RemoteAddr` including the ephemeral source port, so every new TCP
+  connection got a fresh bucket. The default is now `middleware.ClientIPKey`
+  (port stripped).
+- **Timing-unsafe API key comparison** on REST and gRPC replaced with
+  `crypto/subtle.ConstantTimeCompare`.
+- **gRPC handler panics crashed the process** (grpc-go does not recover).
+  Unary and stream recovery interceptors now return `Internal` and log the
+  stack.
+- Store-failure responses no longer echo backend error text (hostnames,
+  driver internals); details are logged server-side.
+- New hardening options (all default to previous behavior or safe limits):
+  `server.require_named_policies`, `server.max_key_length` (1024),
+  `server.max_request_bytes` (64 KiB, REST and gRPC), `server.idle_timeout`,
+  `server.trusted_proxies` (Gin trusted every proxy, so the logged client IP
+  was spoofable), plus a REST `ReadHeaderTimeout` and `MaxHeaderBytes`.
+
+### Added
+- **Weighted checks.** Optional `cost` on `POST /v1/check`,
+  `CheckRateLimitRequest` (proto field 7), `client.CheckRequest` and
+  `middleware.Options` (`Cost` / `CostFunc`). One check consumes `cost` units
+  atomically in every algorithm and store; denied requests consume nothing;
+  `RetryAfter` reports when `cost` units become available. A cost above the
+  policy limit is rejected (400) since it could never be admitted.
+- **Admin key reset.** `POST /v1/admin/keys/reset` and
+  `AdminService.ResetKey` clear one key's limiter state (optionally per
+  algorithm) without touching other keys; audit-logged and counted in
+  `rategate_admin_operations_total{operation="reset_key"}`. New
+  `store.KeyResetter` interface (memory: per-algorithm `Forget`; Redis /
+  Redis Cluster: single-key `DEL`).
+- **gRPC client options:** `WithGRPCAPIKey`, `WithGRPCTransportCredentials`
+  (TLS), `WithGRPCTimeout`, `WithGRPCDialOptions`. The client previously could
+  not authenticate at all.
+- **Working OpenTelemetry tracing:** REST and gRPC server spans that continue
+  an incoming W3C `traceparent`, and a `rategate.Check` span with store,
+  algorithm, policy and decision attributes (the key is never recorded).
+  Parent-based sampling with `observability.trace_sample_ratio`.
+- `store.AlgorithmSupporter` and `store.SupportedAlgorithms` describe which
+  algorithms a backend implements.
+
+### Fixed
+- **Tracing could not be enabled:** setting `observability.otlp_endpoint`
+  made the server exit at startup (semconv schema-URL conflict in the trace
+  resource). `observability.tracing_enabled` and `metrics_enabled` were also
+  ignored; both are now honored.
+- **Redis token bucket `ResetAt`** was truncated to whole seconds before
+  scaling (capacity 1 at 4/s reported "reset now" instead of 250 ms) and
+  ignored the current fill level; it now matches the memory store.
+- Lua replies were parsed with `Sscanf("%d")`, which read Lua's `1e+15` as 1
+  and turned malformed values into 0; replies are parsed as floats and
+  malformed values are errors.
+- **Lowering a policy's limit** did not apply to a token bucket checked again
+  in the same instant (memory and Redis): it could spend tokens above the new
+  capacity.
+- **Changing a sliding window's duration** left the ring geometry of existing
+  keys at the old width, dropping events still inside the new window
+  (over-admission). The ring is re-sliced conservatively.
+- Invalid inline policies and unknown algorithms returned 500 / `Internal`;
+  they are now 400 / `InvalidArgument`. NaN / Inf refill rates are rejected.
+- `adaptive` policies (or `default_algorithm`) with a Redis backend passed
+  validation and then failed every check; they are rejected at startup and by
+  the admin API. Duplicate policy names are rejected. Configuration is
+  re-validated after CLI flags are applied (`--store=redis-cluster` without
+  `cluster.addrs` used to start anyway).
+- `window_ms` conversion no longer overflows for huge values.
+- `HTTPClient` tolerates a trailing slash in the base URL.
+- The stdlib middleware's 429 response is JSON with a `Content-Type` and
+  `retry_after_ms`, matching the Gin adapter.
+- `.github/labeler.yml` used an option labeler v5 does not support, failing
+  the label job on every PR.
+- `make proto` used unpinned `@latest` plugins and a different source path;
+  it now reproduces the committed generated code byte-for-byte.
+- `make lint` installs golangci-lint v2.15.0, matching the v2 configuration
+  and CI gate.
+
+### Changed
+- Docs: API reference (cost, error mapping, key reset, tracing),
+  configuration reference (new keys, validation rules; corrected the
+  `memory_sw_granularity` and adaptive-tuning descriptions), architecture
+  (request validation, transport chain), security hardening notes.
+
+### Upgrade notes
+- A configuration combining a Redis backend with `adaptive` policies or
+  `default_algorithm: adaptive` now **fails at startup** instead of failing
+  those checks at runtime.
+- Invalid check requests now return **400 / `InvalidArgument`** (previously
+  500 / `Internal`), and are never admitted under `fail_open`.
+- `observability.tracing_enabled: true` now requires `otlp_endpoint`, and
+  tracing is off unless `tracing_enabled` is true (previously an endpoint
+  alone attempted — and failed — to enable it).
+- Keys longer than 1024 bytes and REST bodies over 64 KiB are rejected by
+  default; raise `server.max_key_length` / `server.max_request_bytes` if you
+  rely on larger values.
+- Middleware users relying on the implicit `RemoteAddr` key now get the
+  client IP without the port — the intended behavior.
+- Performance: token-bucket micro-benchmarks are within ~10 ns/op of 0.2.2
+  (cost support and the unconditional capacity clamp); zero allocations are
+  preserved and the REST end-to-end path is unchanged within measurement
+  noise.
 
 ## [0.2.2] - 2026-11-26
 

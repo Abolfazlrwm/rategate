@@ -32,10 +32,16 @@ message CheckRateLimitRequest {
   string limit_name = 2;
 
   // Inline policy (used only when limit_name is empty).
-  string algorithm = 3;            // "tokenbucket" | "slidingwindow"
+  string algorithm = 3;            // "tokenbucket" | "slidingwindow" | "adaptive"
   int64  limit = 4;                // burst capacity / window count
   double refill_per_second = 5;    // token bucket only
-  int64  window_ms = 6;            // sliding window only
+  int64  window_ms = 6;            // sliding window / adaptive only
+
+  // cost is the number of units this check consumes (request weight), e.g.
+  // the rows in a bulk write or the tokens of an LLM call. 0 (unset) means 1.
+  // Applies to named and inline policies alike; must not exceed the policy
+  // limit. A denied request consumes nothing.
+  int64  cost = 7;
 }
 
 message CheckRateLimitResponse {
@@ -82,6 +88,13 @@ service AdminService {
   // DeletePolicy removes a policy. Returns NOT_FOUND if missing. A deleted
   // policy is immediately unknown to CheckRateLimit.
   rpc DeletePolicy(DeletePolicyRequest) returns (DeletePolicyResponse);
+
+  // ResetKey discards the stored limiter state of one key, so its next
+  // check starts fresh (full bucket / empty window / policy floor). Use it
+  // to unblock a client after a mistaken burst or a policy fix. Other keys
+  // are untouched. Returns INVALID_ARGUMENT for an unknown algorithm or one
+  // the store backend does not implement.
+  rpc ResetKey(ResetKeyRequest) returns (ResetKeyResponse);
 }
 
 // Policy is the canonical representation of a named limit policy, shared by
@@ -118,3 +131,16 @@ message DeletePolicyRequest {
 }
 
 message DeletePolicyResponse {}
+
+message ResetKeyRequest {
+  string key = 1;                // required; the same key clients send to CheckRateLimit
+  // algorithm whose state to reset. Empty resets the key under every
+  // algorithm the store backend implements.
+  string algorithm = 2;
+}
+
+message ResetKeyResponse {
+  // existed is true when state existed for the key and was removed; false
+  // when there was nothing to reset (the call is idempotent).
+  bool existed = 1;
+}

@@ -275,22 +275,3 @@ func TestServer_HealthString(t *testing.T) {
 		t.Fatal("bad unknown string")
 	}
 }
-
-func TestIsUnknownPolicyErr(t *testing.T) {
-	if !isUnknownPolicyErr(errUnknownPolicy("foo")) {
-		t.Fatal("should match")
-	}
-	if isUnknownPolicyErr(errOther()) {
-		t.Fatal("should not match other error")
-	}
-}
-
-// helpers to construct errors for the matcher test.
-func errUnknownPolicy(name string) error {
-	return &policyErr{msg: "unknown policy \"" + name + "\""}
-}
-func errOther() error { return &policyErr{msg: "something else"} }
-
-type policyErr struct{ msg string }
-
-func (e *policyErr) Error() string { return e.msg }

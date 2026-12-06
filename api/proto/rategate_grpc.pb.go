@@ -188,6 +188,7 @@ const (
 	AdminService_GetPolicy_FullMethodName    = "/rategate.v1.AdminService/GetPolicy"
 	AdminService_UpdatePolicy_FullMethodName = "/rategate.v1.AdminService/UpdatePolicy"
 	AdminService_DeletePolicy_FullMethodName = "/rategate.v1.AdminService/DeletePolicy"
+	AdminService_ResetKey_FullMethodName     = "/rategate.v1.AdminService/ResetKey"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -214,6 +215,12 @@ type AdminServiceClient interface {
 	// DeletePolicy removes a policy. Returns NOT_FOUND if missing. A deleted
 	// policy is immediately unknown to CheckRateLimit.
 	DeletePolicy(ctx context.Context, in *DeletePolicyRequest, opts ...grpc.CallOption) (*DeletePolicyResponse, error)
+	// ResetKey discards the stored limiter state of one key, so its next
+	// check starts fresh (full bucket / empty window / policy floor). Use it
+	// to unblock a client after a mistaken burst or a policy fix. Other keys
+	// are untouched. Returns INVALID_ARGUMENT for an unknown algorithm or one
+	// the store backend does not implement.
+	ResetKey(ctx context.Context, in *ResetKeyRequest, opts ...grpc.CallOption) (*ResetKeyResponse, error)
 }
 
 type adminServiceClient struct {
@@ -274,6 +281,16 @@ func (c *adminServiceClient) DeletePolicy(ctx context.Context, in *DeletePolicyR
 	return out, nil
 }
 
+func (c *adminServiceClient) ResetKey(ctx context.Context, in *ResetKeyRequest, opts ...grpc.CallOption) (*ResetKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResetKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_ResetKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -298,6 +315,12 @@ type AdminServiceServer interface {
 	// DeletePolicy removes a policy. Returns NOT_FOUND if missing. A deleted
 	// policy is immediately unknown to CheckRateLimit.
 	DeletePolicy(context.Context, *DeletePolicyRequest) (*DeletePolicyResponse, error)
+	// ResetKey discards the stored limiter state of one key, so its next
+	// check starts fresh (full bucket / empty window / policy floor). Use it
+	// to unblock a client after a mistaken burst or a policy fix. Other keys
+	// are untouched. Returns INVALID_ARGUMENT for an unknown algorithm or one
+	// the store backend does not implement.
+	ResetKey(context.Context, *ResetKeyRequest) (*ResetKeyResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -322,6 +345,9 @@ func (UnimplementedAdminServiceServer) UpdatePolicy(context.Context, *UpdatePoli
 }
 func (UnimplementedAdminServiceServer) DeletePolicy(context.Context, *DeletePolicyRequest) (*DeletePolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeletePolicy not implemented")
+}
+func (UnimplementedAdminServiceServer) ResetKey(context.Context, *ResetKeyRequest) (*ResetKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResetKey not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -434,6 +460,24 @@ func _AdminService_DeletePolicy_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ResetKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResetKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ResetKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ResetKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ResetKey(ctx, req.(*ResetKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -460,6 +504,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeletePolicy",
 			Handler:    _AdminService_DeletePolicy_Handler,
+		},
+		{
+			MethodName: "ResetKey",
+			Handler:    _AdminService_ResetKey_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

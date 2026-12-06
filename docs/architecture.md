@@ -114,12 +114,35 @@ See [ADR-0002](adr/0002-redis-lua-scripts.md) for the full rationale.
 
 - **New algorithm**: implement `algorithms.Algorithm` and add a case in
   `MemoryStore.Check` (and a Lua script + case for `RedisStore`).
-- **New store**: implement `store.Store` (+ optionally `Pinger`).
+- **New store**: implement `store.Store`, plus optionally `Pinger` (health),
+  `store.AlgorithmSupporter` (lets the server and config validation reject
+  algorithms the backend cannot run) and `store.KeyResetter` (admin key reset).
 - **New transport**: wrap `server.Server` with a new adapter; the core is
   transport-agnostic.
 - **New framework middleware**: add to `pkg/middleware`, which ships Gin and
-  `net/http` adapters in Phase 1 (an Echo adapter is stubbed behind a build
-  tag for a later release).
+  `net/http` adapters. Route the decision through the shared `check` helper so
+  a denial reported as an error (HTTP 429) is never mistaken for an outage.
+
+## Request validation and error classes
+
+`Server.Check` resolves and validates a request *before* touching the store:
+key presence and length, named-policy lookup (or `require_named_policies`),
+algorithm known and supported by the backend, policy fields finite and
+positive, and `cost <= limit`. Errors are classified:
+
+- `ErrInvalidArgument` — the caller's fault: 400 / `InvalidArgument`, never
+  subject to `store.fail_open` (failing open on bad input would let any client
+  bypass the limiter).
+- `ErrStoreFailure` — the backend's fault: 500 / `Internal` with a generic
+  message, or admitted when `store.fail_open` is set.
+
+## Cross-cutting transport concerns
+
+Both transports apply, outermost first: panic recovery, optional tracing
+(server span with W3C context extraction), structured logging (REST), a body /
+message size cap, and API-key auth (constant-time comparison; per-route-group
+on REST, per-method interceptor on gRPC). `Server.ServerOptions()` builds the
+gRPC chain so production wiring and tests are identical.
 
 ## Phase 2 hooks
 

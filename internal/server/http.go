@@ -11,6 +11,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -32,12 +33,14 @@ type promHTTPWrapper struct {
 
 // NewHTTPServer returns an HTTPServer. metricsHandler is the /metrics
 // handler bound to the server's private registry (created by
-// observability.NewMetrics).
+// observability.NewMetrics); nil disables the /metrics route
+// (observability.metrics_enabled=false).
 func NewHTTPServer(core *Server, metricsHandler http.Handler) *HTTPServer {
-	return &HTTPServer{
-		core:      core,
-		metricsNS: &promHTTPWrapper{handler: gin.WrapH(metricsHandler)},
+	h := &HTTPServer{core: core}
+	if metricsHandler != nil {
+		h.metricsNS = &promHTTPWrapper{handler: gin.WrapH(metricsHandler)}
 	}
+	return h
 }
 
 // checkRequest is the JSON body for POST /v1/check. It mirrors the gRPC
@@ -49,6 +52,7 @@ type checkRequest struct {
 	Limit           int64   `json:"limit"`
 	RefillPerSecond float64 `json:"refill_per_second"`
 	WindowMs        int64   `json:"window_ms"`
+	Cost            int64   `json:"cost"`
 }
 
 // checkResponse mirrors the gRPC CheckRateLimitResponse.
@@ -65,18 +69,33 @@ type checkResponse struct {
 func (h *HTTPServer) Engine() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// Gin trusts every proxy by default, so any client could spoof the
+	// logged client_ip with an X-Forwarded-For header. Trust only the
+	// configured proxies (none by default). Entries are validated by
+	// config.Validate, so an error here means a programmatic misuse.
+	if err := r.SetTrustedProxies(h.core.cfg.Server.TrustedProxies); err != nil {
+		h.core.logger.Error("invalid server.trusted_proxies; trusting no proxy", "error", err)
+		_ = r.SetTrustedProxies(nil)
+	}
 	// Middleware order matters: recovery first (so panics don't kill the
-	// process), then logging. Auth is applied per-route-group below so that
-	// the check and admin APIs can hold separate credentials.
+	// process), then logging, then the body cap. Auth is applied
+	// per-route-group below so that the check and admin APIs can hold
+	// separate credentials.
 	r.Use(RecoveryMiddleware(h.core.logger))
+	if h.core.tracingEnabled() {
+		r.Use(TracingMiddleware())
+	}
 	r.Use(LoggingMiddleware(h.core.logger))
+	r.Use(BodyLimitMiddleware(h.core.cfg.Server.EffectiveMaxRequestBytes()))
 
 	// Public routes — intentionally unauthenticated so kubelet liveness/
 	// readiness probes and a scraped /metrics endpoint can reach them without
 	// holding a credential.
 	r.GET("/healthz", h.handleHealthz)
 	r.GET("/readyz", h.handleReadyz)
-	r.GET("/metrics", h.metricsNS.handler)
+	if h.metricsNS != nil {
+		r.GET("/metrics", h.metricsNS.handler)
+	}
 
 	// /v1/check is gated by the shared client API key when configured.
 	if h.core.cfg.Server.APIKey != "" {
@@ -102,22 +121,25 @@ func (h *HTTPServer) handleCheck(c *gin.Context) {
 	policy := algorithms.Policy{
 		Limit:           body.Limit,
 		RefillPerSecond: body.RefillPerSecond,
-		Window:          time.Duration(body.WindowMs) * time.Millisecond,
+		Window:          durationFromMs(body.WindowMs),
 	}
 	req := CheckRequest{
 		Key:        body.Key,
 		PolicyName: body.LimitName,
 		Algorithm:  body.Algorithm,
 		Policy:     policy,
+		Cost:       body.Cost,
 	}
 
 	result, err := h.core.Check(c.Request.Context(), req, time.Now())
 	if err != nil {
-		if isUnknownPolicyErr(err) {
+		if errors.Is(err, ErrInvalidArgument) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		// Store failure: details are logged by Server.Check; the client gets
+		// a generic message so backend internals are not disclosed.
+		c.JSON(http.StatusInternalServerError, gin.H{"error": ErrStoreFailure.Error()})
 		return
 	}
 

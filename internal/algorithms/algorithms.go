@@ -12,7 +12,10 @@
 // All implementations must be safe for concurrent use.
 package algorithms
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Decision is the result of a single rate-limit check.
 //
@@ -83,6 +86,22 @@ type Policy struct {
 
 	// Window is the sliding-window duration (sliding window only).
 	Window time.Duration
+
+	// Cost is the number of units this check consumes — the request's
+	// weight (e.g. rows in a bulk insert, tokens in an LLM call). Zero means
+	// 1, so existing callers are unaffected. It must not exceed Limit: such
+	// a request could never be admitted. Cost travels with the policy so the
+	// Algorithm and Store signatures stay stable; it is supplied per request,
+	// never stored in a named policy.
+	Cost int64
+}
+
+// Units returns the effective cost of a check: Cost, or 1 when unset.
+func (p Policy) Units() int64 {
+	if p.Cost > 0 {
+		return p.Cost
+	}
+	return 1
 }
 
 // Validate returns ErrInvalidPolicy if the policy is not usable for the
@@ -91,10 +110,19 @@ func (p Policy) Validate(algo string) error {
 	if p.Limit <= 0 {
 		return ErrInvalidPolicy{Algo: algo, Reason: "limit must be > 0"}
 	}
+	if p.Cost < 0 {
+		return ErrInvalidPolicy{Algo: algo, Reason: "cost must not be negative"}
+	}
+	if p.Cost > p.Limit {
+		return ErrInvalidPolicy{Algo: algo, Reason: "cost exceeds the limit, so the request could never be admitted"}
+	}
 	switch algo {
 	case "tokenbucket":
-		if p.RefillPerSecond <= 0 {
-			return ErrInvalidPolicy{Algo: algo, Reason: "refill_per_second must be > 0"}
+		// NaN compares false against everything, so `<= 0` alone would let a
+		// NaN rate through (and +Inf would mean "unlimited"); both are
+		// rejected explicitly.
+		if p.RefillPerSecond <= 0 || math.IsNaN(p.RefillPerSecond) || math.IsInf(p.RefillPerSecond, 0) {
+			return ErrInvalidPolicy{Algo: algo, Reason: "refill_per_second must be a finite number > 0"}
 		}
 	case "slidingwindow":
 		if p.Window <= 0 {
@@ -126,3 +154,15 @@ const (
 	AlgorithmSlidingWindow = "slidingwindow"
 	AlgorithmAdaptive      = "adaptive"
 )
+
+// IsKnown reports whether name is one of the algorithms RateGate implements.
+// Whether a particular store backend supports it is a separate question
+// (see store.AlgorithmSupporter).
+func IsKnown(name string) bool {
+	switch name {
+	case AlgorithmTokenBucket, AlgorithmSlidingWindow, AlgorithmAdaptive:
+		return true
+	default:
+		return false
+	}
+}

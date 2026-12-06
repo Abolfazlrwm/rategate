@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
@@ -67,13 +68,31 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 	applyFlags(cfg, *storeBackend, *redisAddr, *grpcPort, *restPort)
+	// Flags are applied after config.Load validated the file/env values, so
+	// validate again: `--store=redis-cluster` without cluster.addrs, or
+	// `--store=redis` with an adaptive policy, must fail fast here.
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
 
 	logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format)
 	logger.Info("starting rategate-server", "version", version.String(), "config", redactedSnapshot(cfg))
 
-	// Observability
-	metrics, reg := observability.NewMetrics()
-	tp, err := observability.InitTracing(context.Background(), cfg.Observability.OTLPEndpoint, cfg.Observability.ServiceName)
+	// Observability. Metrics and tracing are each honored only when enabled
+	// in config; disabled tracing installs a no-op provider.
+	var metrics *observability.Metrics
+	var metricsHandler http.Handler
+	if cfg.Observability.MetricsEnabled {
+		var reg *prometheus.Registry
+		metrics, reg = observability.NewMetrics()
+		metricsHandler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+	}
+	otlpEndpoint := ""
+	if cfg.Observability.TracingEnabled {
+		otlpEndpoint = cfg.Observability.OTLPEndpoint
+	}
+	tp, err := observability.InitTracingWithRatio(context.Background(), otlpEndpoint,
+		cfg.Observability.ServiceName, cfg.Observability.TraceSampleRatio)
 	if err != nil {
 		return fmt.Errorf("init tracing: %w", err)
 	}
@@ -109,8 +128,8 @@ func run() error {
 	// the server parameters tell clients to ping every 30s and declare the
 	// connection dead after 10s without a pong (so stale connections are
 	// reaped without waiting for a TCP timeout).
-	grpcSrv := grpc.NewServer(
-		grpc.UnaryInterceptor(core.AuthUnaryInterceptor()),
+	grpcOpts := append(core.ServerOptions(),
+		grpc.MaxRecvMsgSize(int(cfg.Server.EffectiveMaxRequestBytes())),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
 			MinTime:             10 * time.Second, // reject pings more frequent than this
 			PermitWithoutStream: true,             // allow pings even when no RPC is active
@@ -120,12 +139,13 @@ func run() error {
 			Timeout: 10 * time.Second, // wait 10s for a pong before closing
 		}),
 	)
+	grpcSrv := grpc.NewServer(grpcOpts...)
 	grpcAdapter := server.NewGRPCServer(core)
 	grpcAdapter.RegisterServer(grpcSrv)
 	server.NewGRPCAdminServer(core).RegisterServer(grpcSrv)
 
-	// REST server (Gin) with the /metrics handler bound to our private registry.
-	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg})
+	// REST server (Gin) with the /metrics handler bound to our private
+	// registry (nil when metrics are disabled).
 	restAdapter := server.NewHTTPServer(core, metricsHandler)
 	restAddr := fmt.Sprintf("%s:%d", cfg.Server.RESTHost, cfg.Server.RESTPort)
 	restSrv := &http.Server{
@@ -133,6 +153,12 @@ func run() error {
 		Handler:      restAdapter.Engine(),
 		ReadTimeout:  cfg.Server.ReadTimeout,
 		WriteTimeout: cfg.Server.WriteTimeout,
+		// ReadHeaderTimeout bounds slow-header (Slowloris) clients even if
+		// read_timeout is configured as 0; IdleTimeout reaps idle
+		// keep-alive connections.
+		ReadHeaderTimeout: readHeaderTimeout(cfg.Server.ReadTimeout),
+		IdleTimeout:       cfg.Server.EffectiveIdleTimeout(),
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	core.MarkReady()
@@ -175,6 +201,15 @@ func run() error {
 	_ = restSrv.Shutdown(shutdownCtx)
 	logger.Info("shutdown complete")
 	return nil
+}
+
+// readHeaderTimeout derives the header-read deadline from read_timeout,
+// falling back to 5s when read_timeout is disabled (0).
+func readHeaderTimeout(read time.Duration) time.Duration {
+	if read > 0 {
+		return read
+	}
+	return 5 * time.Second
 }
 
 // applyFlags overlays command-line overrides on the loaded config.
@@ -270,17 +305,19 @@ func startMemoryJanitor(cfg *config.Config, st store.Store, logger *slog.Logger)
 // redactedSnapshot returns a map of non-sensitive config fields for logging.
 func redactedSnapshot(cfg *config.Config) map[string]any {
 	return map[string]any{
-		"store_backend":      cfg.Store.Backend,
-		"default_algorithm":  cfg.Store.DefaultAlgorithm,
-		"fail_open":          cfg.Store.FailOpen,
-		"grpc_port":          cfg.Server.GRPCPort,
-		"rest_port":          cfg.Server.RESTPort,
-		"redis_addr":         cfg.Redis.Addr,
-		"policies":           len(cfg.Policies),
-		"metrics_enabled":    cfg.Observability.MetricsEnabled,
-		"tracing_enabled":    cfg.Observability.TracingEnabled,
-		"auth_enabled":       cfg.Server.APIKey != "",
-		"admin_auth_enabled": cfg.Server.AdminAPIKey != "",
+		"store_backend":          cfg.Store.Backend,
+		"default_algorithm":      cfg.Store.DefaultAlgorithm,
+		"fail_open":              cfg.Store.FailOpen,
+		"grpc_port":              cfg.Server.GRPCPort,
+		"rest_port":              cfg.Server.RESTPort,
+		"redis_addr":             cfg.Redis.Addr,
+		"policies":               len(cfg.Policies),
+		"metrics_enabled":        cfg.Observability.MetricsEnabled,
+		"tracing_enabled":        cfg.Observability.TracingEnabled,
+		"auth_enabled":           cfg.Server.APIKey != "",
+		"admin_auth_enabled":     cfg.Server.AdminAPIKey != "",
+		"require_named_policies": cfg.Server.RequireNamedPolicies,
+		"max_key_length":         cfg.Server.EffectiveMaxKeyLength(),
 	}
 }
 

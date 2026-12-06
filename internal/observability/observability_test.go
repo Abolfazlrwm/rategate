@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 )
 
 func TestNewMetrics(t *testing.T) {
@@ -59,6 +60,21 @@ func TestInitTracing_Disabled(t *testing.T) {
 	if err := tp.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown of noop provider: %v", err)
 	}
+}
+
+func TestInitTracingWithRatio_Enabled(t *testing.T) {
+	// The OTLP exporter connects lazily, so an unreachable endpoint is fine
+	// for construction; Shutdown must not hang with nothing buffered.
+	tp, err := InitTracingWithRatio(context.Background(), "127.0.0.1:1", "test", 0.5)
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if tp.tp == nil {
+		t.Fatal("expected a real SDK provider when an endpoint is set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = tp.Shutdown(ctx)
 }
 
 func TestTracerProvider_Tracer(t *testing.T) {

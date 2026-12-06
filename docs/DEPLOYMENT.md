@@ -28,7 +28,7 @@ curl -s -X POST localhost:8080/v1/check \
   -d '{"key":"user:1","algorithm":"tokenbucket","limit":5,"refill_per_second":1}'
 ```
 
-Pin a specific version in production (`:v0.2.2`) rather than `:latest` so
+Pin a specific version in production (`:v0.3.0`) rather than `:latest` so
 rollouts are reproducible. The image is built for `linux/amd64` and
 `linux/arm64` by the [docker-publish](https://github.com/Abolfazlrwm/rategate/actions/workflows/docker-publish.yml)
 workflow from [`deployments/docker/Dockerfile`](../deployments/docker/Dockerfile)
@@ -94,7 +94,7 @@ commit, and build date at compile time (see
 [`.goreleaser.yml`](../.goreleaser.yml)):
 
 ```bash
-version=v0.2.2
+version=v0.3.0
 curl -sL https://github.com/Abolfazlrwm/rategate/releases/download/${version}/rategate-server_${version}_linux_amd64.tar.gz | tar xz
 ./rategate-server --config rategate.yaml
 rategate-server --version   # prints version, commit, date
@@ -137,7 +137,7 @@ of the current release.
 
 ## Production hardening checklist
 
-- **Pin the image tag** to a release version (`:v0.2.2`), not `:latest`.
+- **Pin the image tag** to a release version (`:v0.3.0`), not `:latest`.
 - **Set `api_key` and a distinct `admin_api_key`** (env or secret). Leave empty
   only for a loopback dev instance. See [SECURITY](../SECURITY.md).
 - **Use Redis or `redis-cluster`** as the store backend for any multi-replica
