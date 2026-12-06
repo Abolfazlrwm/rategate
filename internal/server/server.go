@@ -66,6 +66,34 @@ func (s *Server) validatePolicyForStore(p config.PolicyConfig) error {
 	return nil
 }
 
+// ReloadPolicies replaces the runtime policy set with the policies of cfg (a
+// freshly loaded configuration). Runtime changes made through the admin API
+// are discarded: the file is the source of truth. The registry is unchanged
+// if any policy is invalid.
+func (s *Server) ReloadPolicies(cfg *config.Config) error {
+	added, changed, removed, err := s.policies.Replace(cfg.PolicyMap())
+	if err != nil {
+		s.RecordConfigReload("error")
+		return err
+	}
+	result := "success"
+	if added+changed+removed == 0 {
+		result = "unchanged"
+	}
+	s.RecordConfigReload(result)
+	s.refreshPolicyCount()
+	s.logger.Info("policies reloaded", "added", added, "changed", changed, "removed", removed, "total", s.policies.Size())
+	return nil
+}
+
+// RecordConfigReload counts a reload attempt in rategate_config_reloads_total.
+// It is nil-safe with respect to metrics.
+func (s *Server) RecordConfigReload(result string) {
+	if s.metrics != nil {
+		s.metrics.RecordConfigReload(result)
+	}
+}
+
 // Policies returns the runtime policy registry, so the admin REST handlers
 // can create/update/delete policies concurrently with Check traffic.
 func (s *Server) Policies() *admin.Registry { return s.policies }
