@@ -27,6 +27,9 @@ jobs:
       - name: Download deps
         run: go mod download
 
+      - name: go.mod is tidy
+        run: go mod tidy -diff
+
       - name: go vet
         run: go vet ./...
 
