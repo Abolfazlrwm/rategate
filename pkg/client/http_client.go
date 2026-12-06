@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -200,3 +201,30 @@ func (e *HTTPError) Error() string {
 
 // IsDenied returns true when the error represents a 429 denial.
 func (e *HTTPError) IsDenied() bool { return e != nil && e.Status == http.StatusTooManyRequests }
+
+// Decision returns the denial as a CheckResponse (Allowed=false plus the
+// server's backoff metadata). It is only meaningful when IsDenied is true.
+func (e *HTTPError) Decision() *CheckResponse {
+	return &CheckResponse{
+		Allowed:       false,
+		Remaining:     e.Remaining,
+		Limit:         e.Limit,
+		ResetAtUnixMs: e.ResetAtUnixMs,
+		RetryAfterMs:  e.RetryAfterMs,
+	}
+}
+
+// DeniedDecision reports whether err is a rate-limit denial rather than a
+// failure to reach the limiter, and if so returns the decision it carries.
+//
+// HTTPClient.Check surfaces a denial (HTTP 429) as an *HTTPError so plain
+// callers cannot mistake it for success. Code that must tell "denied" apart
+// from "limiter unavailable" — notably fail-open middleware — should use this
+// helper: treating a denial as an outage would admit every limited request.
+func DeniedDecision(err error) (*CheckResponse, bool) {
+	var hErr *HTTPError
+	if errors.As(err, &hErr) && hErr.IsDenied() {
+		return hErr.Decision(), true
+	}
+	return nil, false
+}

@@ -29,9 +29,10 @@ func main() {
 
 	r := gin.Default()
 	r.Use(rategatemw.GinMiddleware(limiter, rategatemw.Options{
-		// Rate-limit by client IP. In production use a tenant/user ID.
+		// Rate-limit by client IP (port stripped, so reconnecting does not
+		// reset the limit). In production prefer a tenant/user ID.
 		KeyFunc: func(r *http.Request) string {
-			return "ip:" + r.RemoteAddr
+			return "ip:" + rategatemw.ClientIPKey(r)
 		},
 		Algorithm: "tokenbucket",
 		Limit:     5,

@@ -1,15 +1,13 @@
 // Package middleware provides HTTP framework integrations that gate requests
 // through a RateGate client.
 //
-// Three adapters ship in Phase 1:
+// Two adapters ship today:
 //
 //   - [GinMiddleware] — for github.com/gin-gonic/gin
-//   - [StdlibMiddleware] — for net/http
-//   - [EchoMiddleware] — stub for labstack/echo (gated behind a build tag in
-//     Phase 2; the v0.4.0 release wires it fully)
+//   - [StdlibMiddleware] — for net/http (and any router built on it)
 //
 // The middleware calls Check once per request with a caller-supplied
-// KeyFunc. On denial it writes 429 with Retry-After; on error it fails open
+// KeyFunc (default [ClientIPKey]). On denial it writes 429 with Retry-After; on error it fails open
 // (allows the request) and logs, because a rate-limiter outage should not
 // take down the protected service. Override with [WithFailClosed].
 package middleware
@@ -18,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -35,7 +34,9 @@ type Limiter interface {
 // Options configures the middleware.
 type Options struct {
 	// KeyFunc extracts the rate-limit key from the request (e.g. user ID,
-	// tenant ID, IP). Required.
+	// tenant ID, IP). Defaults to [ClientIPKey]. Behind a reverse proxy,
+	// supply a KeyFunc that reads the client address your proxy sets (and
+	// that you trust); RemoteAddr is then the proxy's address.
 	KeyFunc func(r *http.Request) string
 
 	// PolicyName references a pre-configured server-side policy. If empty,
@@ -56,26 +57,33 @@ type Options struct {
 	Logger *slog.Logger
 }
 
+// ClientIPKey is the default KeyFunc: the client's IP address taken from
+// r.RemoteAddr with the port stripped.
+//
+// RemoteAddr is "ip:port", and the port is the client's ephemeral source
+// port, which changes on every new TCP connection. Keying on the raw value
+// gave each connection its own bucket, so a client could evade the limit
+// simply by reconnecting.
+func ClientIPKey(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
 // GinMiddleware returns a Gin handler that rate-limits incoming requests.
 func GinMiddleware(l Limiter, opts Options) gin.HandlerFunc {
 	if opts.KeyFunc == nil {
-		opts.KeyFunc = func(r *http.Request) string { return r.RemoteAddr }
+		opts.KeyFunc = ClientIPKey
 	}
 	return func(c *gin.Context) {
-		key := opts.KeyFunc(c.Request)
-		req := buildRequest(key, opts)
-		resp, err := l.Check(c.Request.Context(), req)
+		resp, err := check(c.Request.Context(), l, opts, c.Request)
 		if err != nil {
 			handleError(c, opts, err)
 			return
 		}
-		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", resp.Limit))
-		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", resp.Remaining))
-		if resp.ResetAtUnixMs > 0 {
-			c.Header("X-RateLimit-Reset", fmt.Sprintf("%d", resp.ResetAtUnixMs/1000))
-		}
+		setRateLimitHeaders(c.Writer.Header(), resp)
 		if !resp.Allowed {
-			c.Header("Retry-After", fmt.Sprintf("%d", retrySeconds(resp.RetryAfterMs)))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error":          "rate limit exceeded",
 				"retry_after_ms": resp.RetryAfterMs,
@@ -89,12 +97,10 @@ func GinMiddleware(l Limiter, opts Options) gin.HandlerFunc {
 // StdlibMiddleware wraps an http.Handler with rate limiting.
 func StdlibMiddleware(l Limiter, opts Options, h http.Handler) http.Handler {
 	if opts.KeyFunc == nil {
-		opts.KeyFunc = func(r *http.Request) string { return r.RemoteAddr }
+		opts.KeyFunc = ClientIPKey
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := opts.KeyFunc(r)
-		req := buildRequest(key, opts)
-		resp, err := l.Check(r.Context(), req)
+		resp, err := check(r.Context(), l, opts, r)
 		if err != nil {
 			if opts.FailClosed {
 				http.Error(w, "rate limiter unavailable", http.StatusServiceUnavailable)
@@ -106,19 +112,43 @@ func StdlibMiddleware(l Limiter, opts Options, h http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("X-RateLimit-Limit", fmt.Sprintf("%d", resp.Limit))
-		w.Header().Set("X-RateLimit-Remaining", fmt.Sprintf("%d", resp.Remaining))
-		if resp.ResetAtUnixMs > 0 {
-			w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", resp.ResetAtUnixMs/1000))
-		}
+		setRateLimitHeaders(w.Header(), resp)
 		if !resp.Allowed {
-			w.Header().Set("Retry-After", fmt.Sprintf("%d", retrySeconds(resp.RetryAfterMs)))
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
+			_, _ = fmt.Fprintf(w, `{"error":"rate limit exceeded","retry_after_ms":%d}`, resp.RetryAfterMs)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// check runs one Check and normalizes the outcome. A denial is always
+// returned as (resp with Allowed=false, nil) — including when the Limiter
+// reports it as an error, as client.HTTPClient does for HTTP 429 — so that
+// only genuine limiter failures reach the fail-open/fail-closed path.
+func check(ctx context.Context, l Limiter, opts Options, r *http.Request) (*client.CheckResponse, error) {
+	resp, err := l.Check(ctx, buildRequest(opts.KeyFunc(r), opts))
+	if err != nil {
+		if denied, ok := client.DeniedDecision(err); ok {
+			return denied, nil
+		}
+		return nil, err
+	}
+	return resp, nil
+}
+
+// setRateLimitHeaders writes the X-RateLimit-* headers (and Retry-After on a
+// denial) for a decision.
+func setRateLimitHeaders(h http.Header, resp *client.CheckResponse) {
+	h.Set("X-RateLimit-Limit", fmt.Sprintf("%d", resp.Limit))
+	h.Set("X-RateLimit-Remaining", fmt.Sprintf("%d", resp.Remaining))
+	if resp.ResetAtUnixMs > 0 {
+		h.Set("X-RateLimit-Reset", fmt.Sprintf("%d", resp.ResetAtUnixMs/1000))
+	}
+	if !resp.Allowed {
+		h.Set("Retry-After", fmt.Sprintf("%d", retrySeconds(resp.RetryAfterMs)))
+	}
 }
 
 // buildRequest constructs a client.CheckRequest from the middleware options.
