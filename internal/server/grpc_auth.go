@@ -39,7 +39,7 @@ const adminDisabledSentinel = "\x00rategate-admin-disabled\x00"
 func (s *Server) AuthUnaryInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if required := s.requiredAPIKey(info.FullMethod); required != "" {
-			if got := apiKeyFromContext(ctx); got != required {
+			if !apiKeyMatches(apiKeyFromContext(ctx), required) {
 				return nil, status.Error(codes.Unauthenticated, "invalid or missing api key")
 			}
 		}

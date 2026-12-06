@@ -4,6 +4,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -12,13 +14,26 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// apiKeyMatches compares a presented credential with the configured one in
+// constant time. Both values are hashed first so the comparison takes the
+// same time regardless of where they differ *and* of their lengths; a plain
+// `==` short-circuits on the first differing byte, which lets an attacker
+// recover the key byte-by-byte from response timings.
+func apiKeyMatches(got, expected string) bool {
+	if got == "" {
+		return false
+	}
+	g := sha256.Sum256([]byte(got))
+	e := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(g[:], e[:]) == 1
+}
+
 // AuthMiddleware rejects requests that don't carry `x-api-key: <expected>`.
 // When expected is empty the middleware is a no-op (the caller shouldn't
 // install it — see HTTPServer.Engine).
 func AuthMiddleware(expected string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		got := c.GetHeader("x-api-key")
-		if got == "" || got != expected {
+		if !apiKeyMatches(c.GetHeader("x-api-key"), expected) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or missing api key"})
 			return
 		}

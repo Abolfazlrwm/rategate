@@ -109,8 +109,7 @@ func run() error {
 	// the server parameters tell clients to ping every 30s and declare the
 	// connection dead after 10s without a pong (so stale connections are
 	// reaped without waiting for a TCP timeout).
-	grpcSrv := grpc.NewServer(
-		grpc.UnaryInterceptor(core.AuthUnaryInterceptor()),
+	grpcOpts := append(core.ServerOptions(),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
 			MinTime:             10 * time.Second, // reject pings more frequent than this
 			PermitWithoutStream: true,             // allow pings even when no RPC is active
@@ -120,6 +119,7 @@ func run() error {
 			Timeout: 10 * time.Second, // wait 10s for a pong before closing
 		}),
 	)
+	grpcSrv := grpc.NewServer(grpcOpts...)
 	grpcAdapter := server.NewGRPCServer(core)
 	grpcAdapter.RegisterServer(grpcSrv)
 	server.NewGRPCAdminServer(core).RegisterServer(grpcSrv)
