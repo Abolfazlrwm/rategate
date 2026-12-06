@@ -43,17 +43,27 @@ func New(cfg *config.Config, s store.Store, m *observability.Metrics, logger *sl
 	srv := &Server{
 		cfg:       cfg,
 		store:     s,
-		policies:  admin.NewRegistry(cfg.PolicyMap()),
 		metrics:   m,
 		logger:    logger,
 		startedAt: time.Now(),
 	}
+	srv.policies = admin.NewRegistry(cfg.PolicyMap(), admin.WithValidator(srv.validatePolicyForStore))
 	// Seed the policy-count gauge so it reflects file-loaded policies before
 	// any admin mutation refreshes it.
 	if srv.metrics != nil {
 		srv.metrics.SetPolicyCount(srv.policies.Size())
 	}
 	return srv
+}
+
+// validatePolicyForStore rejects runtime-created policies whose algorithm the
+// active store cannot evaluate, so the admin API answers 400 up front instead
+// of accepting a policy that would fail every check.
+func (s *Server) validatePolicyForStore(p config.PolicyConfig) error {
+	if sup, ok := s.store.(store.AlgorithmSupporter); ok && !sup.Supports(p.Algorithm) {
+		return fmt.Errorf("policy %q: algorithm %q is not supported by the %s store", p.Name, p.Algorithm, s.store.Name())
+	}
+	return nil
 }
 
 // Policies returns the runtime policy registry, so the admin REST handlers

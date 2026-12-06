@@ -26,16 +26,41 @@ import (
 type Registry struct {
 	mu       sync.RWMutex
 	policies map[string]config.PolicyConfig
+	validate func(config.PolicyConfig) error
+}
+
+// Option configures a Registry.
+type Option func(*Registry)
+
+// WithValidator adds a check that Create and Update run after the built-in
+// [config.PolicyConfig.Validate]. The server uses it to reject policies the
+// active store backend cannot evaluate (e.g. "adaptive" on Redis).
+func WithValidator(v func(config.PolicyConfig) error) Option {
+	return func(r *Registry) { r.validate = v }
 }
 
 // NewRegistry returns a Registry seeded with the given policies (typically
 // from [config.Config.PolicyMap] at startup). A nil map is treated as empty.
-func NewRegistry(initial map[string]config.PolicyConfig) *Registry {
+func NewRegistry(initial map[string]config.PolicyConfig, opts ...Option) *Registry {
 	r := &Registry{policies: make(map[string]config.PolicyConfig, len(initial))}
 	for k, v := range initial {
 		r.policies[k] = v
 	}
+	for _, o := range opts {
+		o(r)
+	}
 	return r
+}
+
+// check runs the built-in and the optional extra validation.
+func (r *Registry) check(p config.PolicyConfig) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if r.validate != nil {
+		return r.validate(p)
+	}
+	return nil
 }
 
 // Get returns the policy by name and whether it existed. Safe for concurrent
@@ -67,7 +92,7 @@ func (r *Registry) List() []config.PolicyConfig {
 // Create adds a new policy. It validates p first and returns
 // [ErrPolicyExists] if a policy with the same name is already present.
 func (r *Registry) Create(p config.PolicyConfig) error {
-	if err := p.Validate(); err != nil {
+	if err := r.check(p); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -83,7 +108,7 @@ func (r *Registry) Create(p config.PolicyConfig) error {
 // [ErrPolicyNotFound] if the named policy does not exist. The name in the
 // request body must match the name in the resource path.
 func (r *Registry) Update(p config.PolicyConfig) error {
-	if err := p.Validate(); err != nil {
+	if err := r.check(p); err != nil {
 		return err
 	}
 	r.mu.Lock()

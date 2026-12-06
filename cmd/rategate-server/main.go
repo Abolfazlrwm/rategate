@@ -67,6 +67,12 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 	applyFlags(cfg, *storeBackend, *redisAddr, *grpcPort, *restPort)
+	// Flags are applied after config.Load validated the file/env values, so
+	// validate again: `--store=redis-cluster` without cluster.addrs, or
+	// `--store=redis` with an adaptive policy, must fail fast here.
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
 
 	logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format)
 	logger.Info("starting rategate-server", "version", version.String(), "config", redactedSnapshot(cfg))

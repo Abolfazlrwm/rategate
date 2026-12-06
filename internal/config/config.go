@@ -17,10 +17,13 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/Abolfazlrwm/rategate/internal/store"
 )
 
 // Defaults centralize the default values applied before env/file loading.
@@ -301,6 +304,16 @@ func Load(v *viper.Viper) (*Config, error) {
 
 // Validate checks the resolved config for internal consistency.
 func (c *Config) Validate() error {
+	if err := c.validateStore(); err != nil {
+		return err
+	}
+	if err := c.validateServer(); err != nil {
+		return err
+	}
+	return c.validatePolicies()
+}
+
+func (c *Config) validateStore() error {
 	switch c.Store.Backend {
 	case "memory", "redis", "redis-cluster":
 	default:
@@ -314,16 +327,58 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("invalid store.default_algorithm %q: want tokenbucket|slidingwindow|adaptive", c.Store.DefaultAlgorithm)
 	}
+	if !BackendSupports(c.Store.Backend, c.Store.DefaultAlgorithm) {
+		return fmt.Errorf("store.default_algorithm %q is not supported by store.backend %q (supported: %s)",
+			c.Store.DefaultAlgorithm, c.Store.Backend, strings.Join(store.SupportedAlgorithms(c.Store.Backend), ", "))
+	}
+	return nil
+}
+
+func (c *Config) validateServer() error {
 	if c.Server.GRPCPort < 0 || c.Server.GRPCPort > 65535 {
 		return fmt.Errorf("invalid server.grpc_port %d", c.Server.GRPCPort)
 	}
 	if c.Server.RESTPort < 0 || c.Server.RESTPort > 65535 {
 		return fmt.Errorf("invalid server.rest_port %d", c.Server.RESTPort)
 	}
+	if c.Server.ReadTimeout < 0 || c.Server.WriteTimeout < 0 {
+		return fmt.Errorf("server.read_timeout and server.write_timeout must not be negative")
+	}
+	return nil
+}
+
+func (c *Config) validatePolicies() error {
+	seen := make(map[string]bool, len(c.Policies))
 	for i, p := range c.Policies {
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("policies[%d]: %w", i, err)
 		}
+		if err := p.ValidateForBackend(c.Store.Backend); err != nil {
+			return fmt.Errorf("policies[%d]: %w", i, err)
+		}
+		// PolicyMap is keyed by name, so a duplicate would silently drop
+		// all but the last definition.
+		if seen[p.Name] {
+			return fmt.Errorf("policies[%d]: duplicate policy name %q", i, p.Name)
+		}
+		seen[p.Name] = true
+	}
+	return nil
+}
+
+// BackendSupports reports whether the store backend can evaluate algo. The
+// adaptive (AIMD) limiter is implemented by the memory store only; the Redis
+// backends implement token bucket and sliding window (ADR-0004).
+func BackendSupports(backend, algo string) bool {
+	return slices.Contains(store.SupportedAlgorithms(backend), algo)
+}
+
+// ValidateForBackend rejects a policy whose algorithm the backend cannot run.
+// Without it, such a policy loads (or is created via the admin API) fine and
+// then fails every check that references it.
+func (p PolicyConfig) ValidateForBackend(backend string) error {
+	if !BackendSupports(backend, p.Algorithm) {
+		return fmt.Errorf("policy %q: algorithm %q is not supported by store backend %q", p.Name, p.Algorithm, backend)
 	}
 	return nil
 }
