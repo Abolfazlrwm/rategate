@@ -176,6 +176,8 @@ Prometheus exposition. Metrics:
 | `rategate_store_latency_seconds` | histogram | store, operation | Store backend latency. |
 | `rategate_policies` | gauge | — | Currently registered policies. |
 | `rategate_admin_operations_total` | counter | operation, status | Admin API calls (`list`, `get`, `create`, `update`, `delete`, `reset_key`). |
+| `rategate_store_errors_total` | counter | store, operation | Backend failures (`check`, `reset`); input errors are not counted. |
+| `rategate_config_reloads_total` | counter | result | Config reloads (`success`, `unchanged`, `error`). |
 
 The route is absent when `observability.metrics_enabled` is `false`.
 

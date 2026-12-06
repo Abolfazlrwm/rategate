@@ -257,6 +257,9 @@ func (s *Server) ResetKey(ctx context.Context, key, algo string) (bool, error) {
 	for _, a := range targets {
 		removed, err := resetter.ResetKey(ctx, a, key)
 		if err != nil {
+			if s.metrics != nil {
+				s.metrics.RecordStoreError(s.store.Name(), "reset")
+			}
 			s.logger.Error("admin key reset failed", "store", s.store.Name(), "algorithm", a, "error", err)
 			return existed, fmt.Errorf("%w: %w", ErrStoreFailure, err)
 		}
@@ -304,6 +307,9 @@ func (s *Server) check(ctx context.Context, req CheckRequest, now time.Time) (Ch
 	allowed := d.Allowed
 	if err != nil {
 		allowed = s.cfg.Store.FailOpen
+		if s.metrics != nil {
+			s.metrics.RecordStoreError(s.store.Name(), "check")
+		}
 		s.logger.Warn("store check failed",
 			"store", s.store.Name(), "algorithm", algo, "key", req.Key,
 			"fail_open", s.cfg.Store.FailOpen, "error", err)

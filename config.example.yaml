@@ -16,6 +16,11 @@ server:
   read_timeout: 5s
   write_timeout: 5s
   idle_timeout: 60s           # idle keep-alive REST connections are closed after this
+  shutdown_delay: 0s          # keep serving this long after going not-ready on
+  #                           # shutdown; 5s is a good value behind a k8s Service
+  shutdown_timeout: 10s       # max time to drain in-flight requests on shutdown
+  config_poll_interval: 0s    # >0: re-read this file and apply policy changes
+  #                           # when it changes (SIGHUP does the same on demand)
   # require_named_policies: true  # reject inline limits; clients must send
   #                               # limit_name. Recommended when check clients
   #                               # are not fully trusted (otherwise a client

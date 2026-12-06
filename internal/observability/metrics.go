@@ -40,6 +40,10 @@ type Metrics struct {
 	// operators can alert on policy churn or admin error rates.
 	AdminOpsTotal *prometheus.CounterVec
 
+	// StoreErrors counts backend failures by store and operation
+	// ("check" | "reset"). Validation errors are not counted.
+	StoreErrors *prometheus.CounterVec
+
 	// ConfigReloads counts configuration reloads by result
 	// ("success" | "error" | "unchanged").
 	ConfigReloads *prometheus.CounterVec
@@ -93,6 +97,12 @@ func NewMetrics() (*Metrics, *prometheus.Registry) {
 			Help:      "Admin API operations, partitioned by operation and outcome.",
 		}, []string{"operation", "status"}),
 
+		StoreErrors: factory.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rategate",
+			Name:      "store_errors_total",
+			Help:      "Store backend failures, partitioned by store and operation.",
+		}, []string{"store", "operation"}),
+
 		ConfigReloads: factory.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "rategate",
 			Name:      "config_reloads_total",
@@ -127,6 +137,11 @@ func (m *Metrics) ObserveStoreLatency(store, operation string, seconds float64) 
 // list|get|create|update|delete; status is "success" or "error".
 func (m *Metrics) RecordAdminOp(operation, status string) {
 	m.AdminOpsTotal.WithLabelValues(operation, status).Inc()
+}
+
+// RecordStoreError counts one backend failure.
+func (m *Metrics) RecordStoreError(store, operation string) {
+	m.StoreErrors.WithLabelValues(store, operation).Inc()
 }
 
 // RecordConfigReload counts one configuration reload attempt.
