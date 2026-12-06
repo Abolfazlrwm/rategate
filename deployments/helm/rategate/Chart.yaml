@@ -1,0 +1,15 @@
+apiVersion: v2
+name: rategate
+description: Distributed rate limiting service (token bucket, sliding window, AIMD) over gRPC and REST.
+type: application
+version: 0.4.0
+appVersion: "0.4.0"
+home: https://github.com/Abolfazlrwm/rategate
+sources:
+  - https://github.com/Abolfazlrwm/rategate
+keywords:
+  - rate-limiting
+  - redis
+  - grpc
+annotations:
+  artifacthub.io/license: Apache-2.0

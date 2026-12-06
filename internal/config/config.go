@@ -74,7 +74,7 @@ type ServerConfig struct {
 	// AdminAPIKey, if non-empty, is the credential required by the admin
 	// endpoints (/v1/admin/* REST, rategate.v1.AdminService gRPC). When empty,
 	// admin endpoints fall back to APIKey so a deployment that only sets
-	// server.api_key keeps its Phase 2 behavior. Setting a distinct admin key
+	// server.api_key keeps working unchanged. Setting a distinct admin key
 	// is strongly recommended in production: check clients and policy
 	// operators then hold separate, least-privilege credentials.
 	AdminAPIKey string `mapstructure:"admin_api_key"`
@@ -104,6 +104,23 @@ type ServerConfig struct {
 	// Zero falls back to 64 KiB.
 	MaxRequestBytes int64 `mapstructure:"max_request_bytes"`
 
+	// ShutdownDelay is how long the server keeps serving after it starts
+	// reporting not-ready on shutdown, so load balancers and Kubernetes can
+	// stop routing to it before connections are closed. Default 0; 5s is a
+	// good value behind a Kubernetes Service.
+	ShutdownDelay time.Duration `mapstructure:"shutdown_delay"`
+
+	// ShutdownTimeout bounds the graceful drain of in-flight requests after
+	// the listeners stop accepting. Remaining connections are then closed.
+	// Zero falls back to 10s.
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+
+	// ConfigPollInterval, when positive, makes the server re-read its config
+	// file at this interval and apply policy changes when the contents
+	// change. SIGHUP triggers the same reload on demand. Zero disables
+	// polling.
+	ConfigPollInterval time.Duration `mapstructure:"config_poll_interval"`
+
 	// TrustedProxies lists proxy IPs/CIDRs whose X-Forwarded-For /
 	// X-Real-IP headers are believed when determining the client IP that is
 	// logged. Empty (default) trusts no proxy, so the logged client_ip is
@@ -132,6 +149,14 @@ func (s ServerConfig) EffectiveMaxRequestBytes() int64 {
 		return s.MaxRequestBytes
 	}
 	return DefaultMaxRequestBytes
+}
+
+// EffectiveShutdownTimeout returns ShutdownTimeout, or 10s when unset.
+func (s ServerConfig) EffectiveShutdownTimeout() time.Duration {
+	if s.ShutdownTimeout > 0 {
+		return s.ShutdownTimeout
+	}
+	return 10 * time.Second
 }
 
 // EffectiveIdleTimeout returns IdleTimeout, or the default when unset.
@@ -303,6 +328,9 @@ func New() *viper.Viper {
 	v.SetDefault("server.max_key_length", DefaultMaxKeyLength)
 	v.SetDefault("server.max_request_bytes", DefaultMaxRequestBytes)
 	v.SetDefault("server.trusted_proxies", []string{})
+	v.SetDefault("server.shutdown_delay", time.Duration(0))
+	v.SetDefault("server.shutdown_timeout", 10*time.Second)
+	v.SetDefault("server.config_poll_interval", time.Duration(0))
 
 	v.SetDefault("store.backend", DefaultStoreBackend)
 	v.SetDefault("store.default_algorithm", DefaultAlgorithm)
@@ -360,6 +388,12 @@ func New() *viper.Viper {
 // It is an error only if a config file is present but unreadable; a missing
 // config file is fine (defaults + env apply).
 func Load(v *viper.Viper) (*Config, error) {
+	return load(v, nil)
+}
+
+// load reads v, applies override (if any) and validates the result. Overrides
+// are applied before validation so that flag values are checked too.
+func load(v *viper.Viper, override func(*Config)) (*Config, error) {
 	if err := v.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
 		if !errors.As(err, &notFound) && !errors.Is(err, fs.ErrNotExist) {
@@ -370,6 +404,9 @@ func Load(v *viper.Viper) (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	if override != nil {
+		override(&cfg)
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -430,8 +467,14 @@ func (c *Config) validateServer() error {
 	if c.Server.RESTPort < 0 || c.Server.RESTPort > 65535 {
 		return fmt.Errorf("invalid server.rest_port %d", c.Server.RESTPort)
 	}
-	if c.Server.ReadTimeout < 0 || c.Server.WriteTimeout < 0 || c.Server.IdleTimeout < 0 {
-		return fmt.Errorf("server.read_timeout, write_timeout and idle_timeout must not be negative")
+	for name, d := range map[string]time.Duration{
+		"read_timeout": c.Server.ReadTimeout, "write_timeout": c.Server.WriteTimeout,
+		"idle_timeout": c.Server.IdleTimeout, "shutdown_delay": c.Server.ShutdownDelay,
+		"shutdown_timeout": c.Server.ShutdownTimeout, "config_poll_interval": c.Server.ConfigPollInterval,
+	} {
+		if d < 0 {
+			return fmt.Errorf("server.%s must not be negative", name)
+		}
 	}
 	if c.Server.MaxKeyLength < 0 || c.Server.MaxRequestBytes < 0 {
 		return fmt.Errorf("server.max_key_length and server.max_request_bytes must not be negative")

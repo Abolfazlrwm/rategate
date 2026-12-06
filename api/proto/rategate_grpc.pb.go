@@ -195,7 +195,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// AdminService manages rate-limit policies at runtime (Phase 2). Mutations are
+// AdminService manages rate-limit policies at runtime. Mutations are
 // applied to the same thread-safe Registry the CheckRateLimit path reads, so a
 // created or updated policy is immediately visible to subsequent
 // CheckRateLimit calls without a restart. Mirrors the REST
@@ -295,7 +295,7 @@ func (c *adminServiceClient) ResetKey(ctx context.Context, in *ResetKeyRequest, 
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
 //
-// AdminService manages rate-limit policies at runtime (Phase 2). Mutations are
+// AdminService manages rate-limit policies at runtime. Mutations are
 // applied to the same thread-safe Registry the CheckRateLimit path reads, so a
 // created or updated policy is immediately visible to subsequent
 // CheckRateLimit calls without a restart. Mirrors the REST

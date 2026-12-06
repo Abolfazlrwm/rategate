@@ -11,13 +11,16 @@ server:
   # api_key: "change-me"        # uncomment to require x-api-key on /v1/check
   #                             # and gRPC CheckRateLimit. Empty disables auth.
   # admin_api_key: "admin-me"   # separate credential for /v1/admin/* and the
-  #                             # gRPC AdminService. Empty falls back to api_key
-  #                             # (so a deployment with only api_key keeps its
-  #                             # Phase 2 behavior). A distinct admin key is
-  #                             # strongly recommended in production.
+  #                             # gRPC AdminService. Empty falls back to api_key.
+  #                             # A distinct admin key is strongly recommended.
   read_timeout: 5s
   write_timeout: 5s
   idle_timeout: 60s           # idle keep-alive REST connections are closed after this
+  shutdown_delay: 0s          # keep serving this long after going not-ready on
+  #                           # shutdown; 5s is a good value behind a k8s Service
+  shutdown_timeout: 10s       # max time to drain in-flight requests on shutdown
+  config_poll_interval: 0s    # >0: re-read this file and apply policy changes
+  #                           # when it changes (SIGHUP does the same on demand)
   # require_named_policies: true  # reject inline limits; clients must send
   #                               # limit_name. Recommended when check clients
   #                               # are not fully trusted (otherwise a client
@@ -86,7 +89,7 @@ policies:
     limit: 200             # steady-state floor
     window: 10s            # AIMD sampling window
 
-# Runtime policy management (Phase 2): policies can also be created, updated,
+# Runtime policy management: policies can also be created, updated,
 # and deleted at runtime via the REST admin API without restarting:
 #   POST   /v1/admin/policies
 #   GET    /v1/admin/policies

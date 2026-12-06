@@ -1,0 +1,63 @@
+# Unit tests for the alerting rules: promtool test rules alerts_test.yaml
+rule_files:
+  - ../helm/rategate/files/alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: store errors fire after two minutes
+    interval: 1m
+    input_series:
+      - series: 'rategate_store_errors_total{store="redis",operation="check"}'
+        values: "0 60 120 180 240 300 360 420"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RateGateStoreErrors
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: RateGateStoreErrors
+        exp_alerts:
+          - exp_labels: {severity: critical, store: redis}
+            exp_annotations:
+              summary: "RateGate cannot reach its redis store"
+              description: "Checks are failing at 1/s. With store.fail_open=false clients receive errors; with fail_open=true traffic is admitted without limits. Check the backend and /readyz."
+
+  - name: a healthy store does not alert
+    interval: 1m
+    input_series:
+      - series: 'rategate_store_errors_total{store="redis",operation="check"}'
+        values: "0x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RateGateStoreErrors
+        exp_alerts: []
+
+  - name: a rejected reload alerts once
+    interval: 1m
+    input_series:
+      - series: 'rategate_config_reloads_total{result="error"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RateGateConfigReloadFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, result: error}
+            exp_annotations:
+              summary: "RateGate rejected a configuration reload"
+              description: "The config file changed but failed validation, so the previous policies are still in force. The server log has the reason."
+
+  - name: deny ratio above half for fifteen minutes
+    interval: 1m
+    input_series:
+      - series: 'rategate_requests_total{store="redis",algorithm="tokenbucket",decision="denied"}'
+        values: "0+600x40"
+      - series: 'rategate_denied_total{store="redis",algorithm="tokenbucket"}'
+        values: "0+480x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RateGateDenyRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations:
+              summary: "RateGate is denying 80% of checks"
+              description: "More than half of all checks are denied. This can be an attack or abusive client, or a policy that is too strict for real traffic."

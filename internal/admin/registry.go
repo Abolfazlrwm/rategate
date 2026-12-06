@@ -1,12 +1,6 @@
 // Package admin provides a concurrency-safe, runtime-mutable registry of
 // rate-limit policies.
 //
-// In Phase 1 the server held policy configuration as a plain map copied from
-// the loaded config at startup, which meant policies could only change via a
-// full process restart. Phase 2 replaces that map with [Registry], so the
-// admin REST API can create, update, and delete policies at runtime while
-// Check traffic reads them concurrently and safely.
-//
 // Registry is the single source of truth for policy lookups during Check:
 // the server's hot path calls Get, while the admin handlers call Create /
 // Update / Delete. All operations take an RWMutex — reads are RLock'd so
@@ -129,6 +123,41 @@ func (r *Registry) Delete(name string) error {
 	}
 	delete(r.policies, name)
 	return nil
+}
+
+// Replace swaps the whole policy set for next, atomically: every policy is
+// validated first and on any error the registry is left untouched. Checks
+// running concurrently see either the old set or the new one, never a mix.
+// It returns how many policies were added, changed and removed.
+func (r *Registry) Replace(next map[string]config.PolicyConfig) (added, changed, removed int, err error) {
+	fresh := make(map[string]config.PolicyConfig, len(next))
+	for name, p := range next {
+		if p.Name != name {
+			return 0, 0, 0, fmt.Errorf("rategate: policy keyed %q is named %q", name, p.Name)
+		}
+		if err := r.check(p); err != nil {
+			return 0, 0, 0, err
+		}
+		fresh[name] = p
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, p := range fresh {
+		old, ok := r.policies[name]
+		switch {
+		case !ok:
+			added++
+		case old != p:
+			changed++
+		}
+	}
+	for name := range r.policies {
+		if _, ok := fresh[name]; !ok {
+			removed++
+		}
+	}
+	r.policies = fresh
+	return added, changed, removed, nil
 }
 
 // Size returns the number of registered policies. Intended for metrics and

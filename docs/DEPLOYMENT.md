@@ -28,7 +28,7 @@ curl -s -X POST localhost:8080/v1/check \
   -d '{"key":"user:1","algorithm":"tokenbucket","limit":5,"refill_per_second":1}'
 ```
 
-Pin a specific version in production (`:v0.3.0`) rather than `:latest` so
+Pin a specific version in production (`:0.4.0`; `:v0.4.0` is published too) rather than `:latest` so
 rollouts are reproducible. The image is built for `linux/amd64` and
 `linux/arm64` by the [docker-publish](https://github.com/Abolfazlrwm/rategate/actions/workflows/docker-publish.yml)
 workflow from [`deployments/docker/Dockerfile`](../deployments/docker/Dockerfile)
@@ -54,22 +54,42 @@ Uncomment `RATEGATE_SERVER_API_KEY` in the compose file to require auth.
 
 ## Kubernetes
 
-Production manifests live in [`deployments/kubernetes/`](../deployments/kubernetes/).
-[`deployment.yaml`](../deployments/kubernetes/deployment.yaml) defines a 3-replica
-`Deployment` with a `PodDisruptionBudget` (`minAvailable: 2`), a rolling update
-strategy (`maxUnavailable: 0`, `maxSurge: 1`), and a hardened pod
-`securityContext`:
+### Helm (recommended)
 
-- `runAsNonRoot: true`, `runAsUser/runAsGroup/fsGroup: 65532` (distroless non-root)
-- `seccompProfile: RuntimeDefault`
-- container: `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`,
-  `capabilities.drop: [ALL]`
-- an `emptyDir` mounted at `/tmp` (the only writable path the process needs)
+The chart in [`deployments/helm/rategate`](../deployments/helm/rategate) is
+installed and exercised on a kind cluster in CI on every change.
 
-Probes target the REST listener: `readinessProbe` → `/readyz`,
-`livenessProbe` → `/healthz`. Resources are pinned to `100m/64Mi` requests and
-`1000m/256Mi` limits — tune to your traffic. The API key is injected from a
-Kubernetes secret (`rategate-secrets/api-key`, optional):
+```bash
+helm install rategate deployments/helm/rategate -n rategate --create-namespace \
+  --set auth.apiKey="$(openssl rand -hex 24)" \
+  --set auth.adminApiKey="$(openssl rand -hex 24)" \
+  --set config.redis.addr=redis-master.redis:6379
+```
+
+Everything under `config:` in [`values.yaml`](../deployments/helm/rategate/values.yaml)
+is written to `/etc/rategate/rategate.yaml`, so any key from
+[CONFIGURATION](CONFIGURATION.md) can be set there. Defaults worth knowing:
+
+- `require_named_policies: true` — clients must send `limit_name`. Turn it off
+  only if every caller is trusted.
+- **Policy edits do not restart pods.** The ConfigMap is mounted as a
+  directory and the server polls it (`config_poll_interval: 15s`); the rollout
+  checksum ignores `policies`. Expect a new policy to be live within about a
+  minute (kubelet ConfigMap sync plus one poll). Any other config change rolls
+  the Deployment.
+- Shutdown drains: pods report not-ready, keep serving for `shutdown_delay`
+  (5s) so endpoints are removed, then finish in-flight requests within
+  `shutdown_timeout` (15s). `terminationGracePeriodSeconds` (30) must exceed
+  their sum.
+- Credentials come from a Secret the chart creates, or from
+  `auth.existingSecret` (keys `api-key`, `admin-api-key`, `redis-password`).
+- Optional: `autoscaling.enabled` (HPA on CPU) and `serviceMonitor.enabled`
+  (Prometheus Operator).
+
+### Plain manifests
+
+[`deployments/kubernetes/`](../deployments/kubernetes/) has a minimal
+`Deployment` + `Service` + `PodDisruptionBudget` for clusters without Helm:
 
 ```bash
 kubectl create namespace rategate
@@ -78,11 +98,8 @@ kubectl -n rategate create secret generic rategate-secrets \
 kubectl apply -f deployments/kubernetes/
 ```
 
-[`service.yaml`](../deployments/kubernetes/service.yaml) exposes the `rest` and
-`grpc` ports. Use Redis or `redis-cluster` as the store backend so all replicas
-share rate-limit state — the in-memory backend is per-pod and will not agree
-across replicas. See [CONFIGURATION](CONFIGURATION.md#store) for backend
-selection.
+Either way, use `redis` or `redis-cluster` as the backend so replicas share
+state; the memory backend is per pod.
 
 ## Binary from a Release
 
@@ -94,17 +111,17 @@ commit, and build date at compile time (see
 [`.goreleaser.yml`](../.goreleaser.yml)):
 
 ```bash
-version=v0.3.0
-curl -sL https://github.com/Abolfazlrwm/rategate/releases/download/${version}/rategate-server_${version}_linux_amd64.tar.gz | tar xz
+version=0.4.0
+base=https://github.com/Abolfazlrwm/rategate/releases/download/v${version}
+curl -sLO "${base}/rategate_${version}_linux_amd64.tar.gz"
+curl -sLO "${base}/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt   # verify before extracting
+tar xzf "rategate_${version}_linux_amd64.tar.gz"
+./rategate-server --validate --config rategate.yaml
 ./rategate-server --config rategate.yaml
-rategate-server --version   # prints version, commit, date
 ```
 
-Verify the download against `checksums.txt` before trusting it:
-
-```bash
-curl -sL https://github.com/Abolfazlrwm/rategate/releases/download/${version}/checksums.txt | sha256sum -c -
-```
+Each archive also has an SPDX SBOM (`*.sbom.json`) next to it.
 
 ## Build from source
 
@@ -137,7 +154,7 @@ of the current release.
 
 ## Production hardening checklist
 
-- **Pin the image tag** to a release version (`:v0.3.0`), not `:latest`.
+- **Pin the image tag** to a release version (`:0.4.0`), not `:latest`.
 - **Set `api_key` and a distinct `admin_api_key`** (env or secret). Leave empty
   only for a loopback dev instance. See [SECURITY](../SECURITY.md).
 - **Use Redis or `redis-cluster`** as the store backend for any multi-replica
@@ -149,6 +166,8 @@ of the current release.
 - **Leave `fail_open: false`** (the default) unless you have explicitly decided
   availability outranks correctness for this traffic.
 - **Enable Prometheus metrics** (`observability.metrics_enabled: true`) and
-  alert on `rategate_check_denied_total` spikes and `rategate_store_errors_total`.
+  alert on `rate(rategate_store_errors_total[5m]) > 0` (the backend is failing;
+  checks are erroring or failing open), on spikes in `rategate_denied_total`,
+  and on `rategate_config_reloads_total{result="error"}`.
 - **Set resource requests/limits** and rely on the `/readyz` + `/healthz`
   probes for rollout control.

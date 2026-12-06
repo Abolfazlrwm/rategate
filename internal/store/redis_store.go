@@ -8,12 +8,13 @@
 // concurrent EVALs for the same key are serialized — no token-bucket race,
 // no sliding-window lost-update. See ADR-0002.
 //
-// State layout (per key, namespaced under "rategate:{algo}:{key}"):
+// State layout (per key, namespaced under "{prefix}:{algo}:{key}"):
 //   - tokenbucket: a HASH with `tokens` (float-string) and `last` (unix-ms).
-//   - slidingwindow: a SORTED SET of timestamps within the window, plus a
-//     TTL so idle keys are reaped. The exact-counter variant uses ZSET;
-//     the approximate variant is not implemented server-side (use the
-//     in-memory approximate path or Redis Bloom/HLL in Phase 2).
+//   - slidingwindow: a SORTED SET with one member per consumed unit, scored
+//     by timestamp.
+//
+// Every key carries a TTL, so idle keys expire without a janitor. The
+// approximate sliding window and the adaptive limiter are memory-only.
 package store
 
 import (

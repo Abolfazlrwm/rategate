@@ -1,0 +1,56 @@
+# Prometheus alerting rules for RateGate.
+#
+# Used as-is by docker-compose (deployments/docker/prometheus.yml) and wrapped
+# in a PrometheusRule by the Helm chart (prometheusRule.enabled). Unit tests:
+# deployments/observability/alerts_test.yaml (run with `promtool test rules`).
+groups:
+  - name: rategate
+    rules:
+      - alert: RateGateStoreErrors
+        expr: sum by (store) (rate(rategate_store_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RateGate cannot reach its {{ $labels.store }} store"
+          description: >-
+            Checks are failing at {{ $value | humanize }}/s. With
+            store.fail_open=false clients receive errors; with fail_open=true
+            traffic is admitted without limits. Check the backend and
+            /readyz.
+
+      - alert: RateGateCheckLatencyHigh
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(rategate_request_duration_seconds_bucket[5m]))) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RateGate p99 check latency is {{ $value | humanizeDuration }}"
+          description: >-
+            Rate-limit checks add latency to every protected request. Look at
+            rategate_store_latency_seconds to see whether the backend is the
+            cause.
+
+      - alert: RateGateConfigReloadFailing
+        expr: increase(rategate_config_reloads_total{result="error"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "RateGate rejected a configuration reload"
+          description: >-
+            The config file changed but failed validation, so the previous
+            policies are still in force. The server log has the reason.
+
+      - alert: RateGateDenyRatioHigh
+        expr: |
+          sum(rate(rategate_denied_total[10m])) / clamp_min(sum(rate(rategate_requests_total[10m])), 1e-9) > 0.5
+          and sum(rate(rategate_requests_total[10m])) > 1
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "RateGate is denying {{ $value | humanizePercentage }} of checks"
+          description: >-
+            More than half of all checks are denied. This can be an attack or
+            abusive client, or a policy that is too strict for real traffic.

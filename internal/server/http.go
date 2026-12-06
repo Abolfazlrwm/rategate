@@ -105,7 +105,7 @@ func (h *HTTPServer) Engine() *gin.Engine {
 	}
 
 	// Admin routes use a dedicated admin key when set; otherwise they fall
-	// back to the shared client key (backward compatible with Phase 2).
+	// back to the shared client key.
 	h.registerAdminRoutes(r)
 	return r
 }

@@ -30,8 +30,8 @@ Please include:
 
 ## Supported Versions
 
-The current `0.3.x` release line (including `main`) receives security
-fixes. `0.2.x` is affected by the fail-open bypass and middleware
+The current `0.4.x` release line (including `main`) receives security
+fixes. `0.3.x` receives critical fixes only. `0.2.x` is affected by the fail-open bypass and middleware
 enforcement issues fixed in `0.3.0` (see the changelog) — upgrade. The
 `0.1.x` line and older versions are unsupported.
 Pin to a specific patch version in production and watch
@@ -40,7 +40,8 @@ Pin to a specific patch version in production and watch
 
 | Version | Supported | Notes |
 | ------- | :-------: | ---- |
-| `0.3.x` | ✅ | current release and development line |
+| `0.4.x` | ✅ | current release and development line |
+| `0.3.x` | ⚠️ | critical fixes only; upgrade to `0.4.x` |
 | `0.2.x` | ❌ | upgrade to `0.3.x` (security fixes) |
 | `0.1.x` | ❌ | upgrade required |
 | `< 0.1.0` | ❌ | upgrade required |

@@ -18,6 +18,7 @@ package observability
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
@@ -39,12 +40,23 @@ type Metrics struct {
 	// AdminOpsTotal counts admin API calls by operation and outcome, so
 	// operators can alert on policy churn or admin error rates.
 	AdminOpsTotal *prometheus.CounterVec
+
+	// StoreErrors counts backend failures by store and operation
+	// ("check" | "reset"). Validation errors are not counted.
+	StoreErrors *prometheus.CounterVec
+
+	// ConfigReloads counts configuration reloads by result
+	// ("success" | "error" | "unchanged").
+	ConfigReloads *prometheus.CounterVec
 }
 
 // NewMetrics returns a Metrics set registered on its own registry. Pass the
 // registry to the /metrics handler.
 func NewMetrics() (*Metrics, *prometheus.Registry) {
 	reg := prometheus.NewRegistry()
+	// Standard Go runtime and process metrics (go_*, process_*): memory,
+	// goroutines, GC pauses, CPU and file descriptors.
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	factory := promauto.With(reg)
 
 	m := &Metrics{
@@ -88,6 +100,18 @@ func NewMetrics() (*Metrics, *prometheus.Registry) {
 			Name:      "admin_operations_total",
 			Help:      "Admin API operations, partitioned by operation and outcome.",
 		}, []string{"operation", "status"}),
+
+		StoreErrors: factory.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rategate",
+			Name:      "store_errors_total",
+			Help:      "Store backend failures, partitioned by store and operation.",
+		}, []string{"store", "operation"}),
+
+		ConfigReloads: factory.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rategate",
+			Name:      "config_reloads_total",
+			Help:      "Configuration reloads, partitioned by result.",
+		}, []string{"result"}),
 	}
 	return m, reg
 }
@@ -117,6 +141,16 @@ func (m *Metrics) ObserveStoreLatency(store, operation string, seconds float64) 
 // list|get|create|update|delete; status is "success" or "error".
 func (m *Metrics) RecordAdminOp(operation, status string) {
 	m.AdminOpsTotal.WithLabelValues(operation, status).Inc()
+}
+
+// RecordStoreError counts one backend failure.
+func (m *Metrics) RecordStoreError(store, operation string) {
+	m.StoreErrors.WithLabelValues(store, operation).Inc()
+}
+
+// RecordConfigReload counts one configuration reload attempt.
+func (m *Metrics) RecordConfigReload(result string) {
+	m.ConfigReloads.WithLabelValues(result).Inc()
 }
 
 // SetPolicyCount sets the policy-count gauge to the current Registry size.

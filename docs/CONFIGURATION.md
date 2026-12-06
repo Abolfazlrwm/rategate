@@ -57,6 +57,9 @@ replace `.` with `_`, then prefix with `RATEGATE_`.
 | `server.max_key_length` | `RATEGATE_SERVER_MAX_KEY_LENGTH` |
 | `server.max_request_bytes` | `RATEGATE_SERVER_MAX_REQUEST_BYTES` |
 | `server.idle_timeout` | `RATEGATE_SERVER_IDLE_TIMEOUT` |
+| `server.shutdown_delay` | `RATEGATE_SERVER_SHUTDOWN_DELAY` |
+| `server.shutdown_timeout` | `RATEGATE_SERVER_SHUTDOWN_TIMEOUT` |
+| `server.config_poll_interval` | `RATEGATE_SERVER_CONFIG_POLL_INTERVAL` |
 | `log.level` | `RATEGATE_LOG_LEVEL` |
 | `log.format` | `RATEGATE_LOG_FORMAT` |
 
@@ -84,6 +87,9 @@ gRPC and REST listen addresses, timeouts, and auth.
 | `require_named_policies` | `false` | reject check requests without `limit_name` (clients cannot choose their own limits) |
 | `max_key_length` | `1024` | maximum rate-limit key size in bytes; longer keys get 400 / `InvalidArgument` |
 | `max_request_bytes` | `65536` | cap on REST request bodies (413) and inbound gRPC messages |
+| `shutdown_delay` | `0s` | after SIGTERM, report not-ready but keep serving this long so load balancers stop routing here (use ~5s on Kubernetes) |
+| `shutdown_timeout` | `10s` | maximum time to finish in-flight requests once listeners stop; remaining connections are then closed |
+| `config_poll_interval` | `0s` (off) | re-read the config file at this interval and apply policy changes when its contents change |
 | `trusted_proxies` | `[]` | proxy IPs/CIDRs whose `X-Forwarded-For` is believed for the logged `client_ip`; empty trusts none |
 
 **Auth is strongly recommended in production.** Leave both empty only for a
@@ -226,7 +232,33 @@ Runtime changes take effect immediately without a restart, but are **not**
 written back to the config file. To make a runtime change permanent, mirror it
 in `rategate.yaml` and reload.
 
+## Reloading policies without a restart
+
+Policies in the config file can be changed while the server runs:
+
+- send `SIGHUP` (`kill -HUP <pid>`), or
+- set `server.config_poll_interval` (e.g. `15s`) and edit the file. Polling
+  compares file contents, so it also works with Kubernetes ConfigMap volumes
+  (mount the directory, not a `subPath`).
+
+A reload validates the whole new policy set and swaps it in atomically; if the
+file is invalid the running policies are kept and the error is logged.
+Policies created or changed through the admin API are replaced by the file's
+— the file is the source of truth. Only `policies` is hot-reloadable; changes
+to other sections are logged as needing a restart. Outcomes are counted in
+`rategate_config_reloads_total{result="success"|"unchanged"|"error"}`.
+
 ## Verifying your config
+
+```bash
+rategate-server --validate --config rategate.yaml
+# configuration OK: file=rategate.yaml backend=redis policies=4
+```
+
+`--validate` applies flags and environment exactly like a real start and exits
+non-zero with the reason if anything is invalid — useful in CI before a
+deploy.
+
 
 ```bash
 # start with an explicit file and watch the resolved config in the logs

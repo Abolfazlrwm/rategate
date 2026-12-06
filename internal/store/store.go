@@ -1,12 +1,11 @@
 // Package store defines the persistence contract for rate-limit state and
-// provides two implementations:
+// its implementations:
 //
-//   - [MemoryStore] — single-node, sharded-mutex, in-process. Used by the
-//     in-memory [algorithms.TokenBucket] / [algorithms.SlidingWindow] directly,
-//     but also exposed here so the server can treat it uniformly.
-//   - [RedisStore] — distributed, backed by atomic Lua scripts so that
-//     concurrent Check calls across many server instances are race-free.
-//     See ADR-0002 for the rationale behind the Lua-script approach.
+//   - [MemoryStore] — in-process, sharded mutexes; state is lost on restart.
+//   - [RedisStore] — shared state for many server instances, one atomic Lua
+//     script per check (ADR-0002).
+//   - [ClusterStore] — RedisStore over Redis Cluster; every script touches a
+//     single key, so it runs on one slot (ADR-0003).
 //
 // A Store is responsible for the *durability and atomicity* of a Check under
 // the requested algorithm. The server picks the store based on config; the

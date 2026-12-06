@@ -1,12 +1,8 @@
 // Package client provides a Go SDK for talking to a RateGate server over
 // either gRPC or REST.
 //
-// Two clients ship in Phase 1:
-//
-//   - [HTTPClient] — a thin JSON-over-HTTP client for the REST API. Use this
-//     for quick integrations and for services that already speak HTTP.
-//   - [GRPCClient] — a generated gRPC client wrapper with the same surface.
-//     Use this for the lowest-latency integration in Go services.
+//   - [HTTPClient] — JSON over HTTP, for the REST API.
+//   - [GRPCClient] — the same surface over gRPC; lower overhead per call.
 //
 // Both clients are safe for concurrent use.
 package client
