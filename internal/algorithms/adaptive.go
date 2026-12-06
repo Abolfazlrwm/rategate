@@ -13,8 +13,7 @@
 // The signal is demand trend (this window's total vs the previous window's),
 // NOT downstream congestion (latency/errors). A congestion-response limiter
 // needs an external signal that the Check-only Algorithm interface does not
-// carry; see ADR-0004 for that scope decision and the Phase 3 hook that would
-// close it.
+// carry; see ADR-0004.
 //
 // Safe for concurrent use via per-key mutexes sharded by FNV-1a, mirroring
 // TokenBucket.

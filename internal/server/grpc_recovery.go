@@ -4,9 +4,8 @@
 //
 // grpc-go does not recover panics raised by handlers: a single panic in any
 // RPC terminates the whole process, taking every in-flight request (on both
-// transports) with it. The REST side has had RecoveryMiddleware since Phase 1;
-// these interceptors give gRPC the same guarantee ("no request path may panic
-// the process", CONTRIBUTING.md Non-Negotiable Standards).
+// transports) with it. These interceptors give gRPC the guarantee
+// RecoveryMiddleware gives REST.
 package server
 
 import (

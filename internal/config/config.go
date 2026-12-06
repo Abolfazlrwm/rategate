@@ -74,7 +74,7 @@ type ServerConfig struct {
 	// AdminAPIKey, if non-empty, is the credential required by the admin
 	// endpoints (/v1/admin/* REST, rategate.v1.AdminService gRPC). When empty,
 	// admin endpoints fall back to APIKey so a deployment that only sets
-	// server.api_key keeps its Phase 2 behavior. Setting a distinct admin key
+	// server.api_key keeps working unchanged. Setting a distinct admin key
 	// is strongly recommended in production: check clients and policy
 	// operators then hold separate, least-privilege credentials.
 	AdminAPIKey string `mapstructure:"admin_api_key"`

@@ -64,7 +64,7 @@ message HealthCheckResponse {
   ServingStatus status = 1;
 }
 
-// AdminService manages rate-limit policies at runtime (Phase 2). Mutations are
+// AdminService manages rate-limit policies at runtime. Mutations are
 // applied to the same thread-safe Registry the CheckRateLimit path reads, so a
 // created or updated policy is immediately visible to subsequent
 // CheckRateLimit calls without a restart. Mirrors the REST

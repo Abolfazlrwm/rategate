@@ -2,14 +2,17 @@
 // RateGate.
 //
 // Every algorithm implements the [Algorithm] interface so that the store and
-// server layers can compose them uniformly. Two strategies ship in Phase 1:
+// server layers can compose them uniformly:
 //
-//   - [TokenBucket] — classic token bucket with a configurable refill rate
-//     and burst size. Good default for most APIs (see ADR-0001).
-//   - [SlidingWindow] — exact sliding-window counter, with an optional
-//     HyperLogLog approximation for very high cardinality keys.
+//   - [TokenBucket] — burst capacity plus a steady refill rate. The default
+//     for most APIs (see ADR-0001).
+//   - [SlidingWindow] — at most Limit events in any trailing window, counted
+//     in a ring of sub-buckets, or estimated with an exponentially decaying
+//     counter in approximate mode.
+//   - [AdaptiveLimiter] — AIMD: the effective limit grows with rising demand
+//     and retracts when it falls (see ADR-0004).
 //
-// All implementations must be safe for concurrent use.
+// All implementations are safe for concurrent use.
 package algorithms
 
 import (

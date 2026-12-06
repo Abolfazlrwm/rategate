@@ -1,16 +1,15 @@
 // Package algorithms
 //
-// slidingwindow.go — exact sliding-window counter rate limiter.
+// slidingwindow.go — sliding-window rate limiter.
 //
-// A request is allowed if the count of events within the trailing [Window]
-// is strictly less than [Limit]. We track per-key event timestamps in a
-// ring of buckets: the window is divided into `granularity` sub-windows so
-// eviction is O(1) amortized instead of walking a sorted set per call.
+// A request of cost c is allowed if the events counted in the trailing
+// window plus c do not exceed the limit. Counts live in a ring of
+// `granularity` sub-buckets, so a check is O(granularity) and per-key memory
+// is fixed; the boundary is accurate to one sub-bucket.
 //
-// For scales where per-key memory would dominate (e.g. millions of distinct
-// keys each with thousands of events), set Approximate=true to switch to a
-// HyperLogLog-style cardinality estimate. The approximate path is
-// probabilistic and trades ~1% error for O(1) memory.
+// With Approximate=true a single exponentially decaying counter replaces the
+// ring: O(1) time and memory per key, at the cost of an estimate rather than
+// a count.
 package algorithms
 
 import (

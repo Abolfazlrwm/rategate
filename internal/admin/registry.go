@@ -1,12 +1,6 @@
 // Package admin provides a concurrency-safe, runtime-mutable registry of
 // rate-limit policies.
 //
-// In Phase 1 the server held policy configuration as a plain map copied from
-// the loaded config at startup, which meant policies could only change via a
-// full process restart. Phase 2 replaces that map with [Registry], so the
-// admin REST API can create, update, and delete policies at runtime while
-// Check traffic reads them concurrently and safely.
-//
 // Registry is the single source of truth for policy lookups during Check:
 // the server's hot path calls Get, while the admin handlers call Create /
 // Update / Delete. All operations take an RWMutex — reads are RLock'd so

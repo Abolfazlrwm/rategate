@@ -4,28 +4,15 @@
 
 <p align="center">
   <strong>Rate limiting you can watch work.</strong><br/>
-  A production-grade, distributed rate-limiter for Go — token bucket, sliding window, and adaptive (AIMD) — over gRPC and REST, in-memory or Redis/Cluster.
+  A distributed rate limiter for Go services — token bucket, sliding window and adaptive (AIMD) — over gRPC and REST, in memory or on Redis / Redis Cluster.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abolfazlrwm/rategate/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/rategate/ci.yml?branch=main&logo=github&label=CI"></a>
-  <a href="https://github.com/Abolfazlrwm/rategate/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/rategate/codeql.yml?branch=main&logo=github&label=CodeQL"></a>
+  <a href="https://github.com/Abolfazlrwm/rategate/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Abolfazlrwm/rategate/ci.yml?branch=main&label=CI"></a>
   <a href="https://codecov.io/gh/Abolfazlrwm/rategate"><img alt="Coverage" src="https://codecov.io/gh/Abolfazlrwm/rategate/branch/main/graph/badge.svg"></a>
-  <a href="https://github.com/Abolfazlrwm/rategate/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Abolfazlrwm/rategate?logo=github&color=22d3ee"></a>
+  <a href="https://github.com/Abolfazlrwm/rategate/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Abolfazlrwm/rategate"></a>
   <a href="https://pkg.go.dev/github.com/Abolfazlrwm/rategate"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/Abolfazlrwm/rategate.svg"></a>
-  <img alt="License" src="https://img.shields.io/github/license/Abolfazlrwm/rategate?color=blue">
-  <img alt="Go Version" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white">
-  <a href="https://github.com/Abolfazlrwm/rategate/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/Abolfazlrwm/rategate?logo=github"></a>
-  <a href="https://github.com/Abolfazlrwm/rategate/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/Abolfazlrwm/rategate?style=social"></a>
-  <a href="https://abolfazlrwm.github.io/rategate/"><img alt="Live Demo" src="https://img.shields.io/badge/%E2%96%B6-live_demo-22d3ee?logo=githubpages&logoColor=white"></a>
-  <a href="https://rategate-zeta.vercel.app/"><img alt="Vercel Mirror" src="https://img.shields.io/badge/%E2%96%B6-vercel_mirror-000?logo=vercel&logoColor=white"></a>
-  <br/>
-  <img alt="Downloads" src="https://img.shields.io/github/downloads/Abolfazlrwm/rategate/total?logo=github&label=downloads&color=22d3ee">
-  <img alt="Code size" src="https://img.shields.io/github/languages/code-size/Abolfazlrwm/rategate?logo=github&color=blue">
-  <img alt="Last commit" src="https://img.shields.io/github/last-commit/Abolfazlrwm/rategate?logo=github&label=last%20commit">
-  <img alt="Contributors" src="https://img.shields.io/github/contributors/Abolfazlrwm/rategate?logo=github&color=22d3ee">
-  <a href="https://github.com/Abolfazlrwm/rategate/issues"><img alt="Issues" src="https://img.shields.io/github/issues/Abolfazlrwm/rategate?logo=github"></a>
-  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-22d3ee?logo=github">
+  <img alt="License" src="https://img.shields.io/github/license/Abolfazlrwm/rategate">
 </p>
 
 <p align="center">
@@ -46,41 +33,41 @@
   </a>
 </p>
 
-> **Headline:** 120k+ RPS on a single laptop with p99 < 5 ms (in-memory token
-> bucket). See [docs/benchmarks.md](docs/benchmarks.md) for methodology and
-> the full table.
+> **Performance:** 120k+ RPS on a single laptop with p99 < 5 ms (in-memory
+> token bucket). Methodology and the full table: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Contents
 
-- [Why this matters](#why-this-matters) · [How it compares](#how-it-compares) · [Highlights](#highlights)
+- [Why RateGate](#why-rategate) · [How it compares](#how-it-compares)
 - [Architecture at a glance](#architecture-at-a-glance) · [Benchmark snapshot](#benchmark-snapshot)
 - [Quickstart](#quickstart) (Docker · binary · Redis Compose) · [Use as a Gin middleware](#use-as-a-gin-middleware)
 - [Feature matrix](#feature-matrix) · [Repository layout](#repository-layout) · [Development](#development)
-- [Non-negotiable standards](#non-negotiable-standards) · [Release strategy](#release-strategy) · [Docker image](#docker-image)
+- [Quality gates](#quality-gates) · [Release strategy](#release-strategy) · [Docker image](#docker-image)
 - [Documentation](#documentation) · [Contributing](#contributing) · [Built with](#built-with) · [License](#license)
 
-## Why this matters
+## Why RateGate
 
-Every public API needs rate limiting. Most teams bolt on a Redis `INCR` hack
-that races under concurrency, or pay a SaaS tax. RateGate is the boring,
-correct, fast option you can run yourself:
+Most teams start with a Redis `INCR` and an expiry. It works until two
+requests race, a key never expires, or a second region shows up. RateGate is
+a small service you run next to your API that does the boring parts
+correctly:
 
-- **Atomic under concurrency.** Token-bucket and sliding-window checks are
-  atomic in memory (sharded mutexes) and in Redis (single `EVAL` Lua scripts).
-  The adaptive AIMD algorithm is currently supported by the in-memory store
-  only. (See [ADR-0002](docs/adr/0002-redis-lua-scripts.md).)
-- **Fast enough to be invisible.** The token-bucket hot path is ~40 ns/op
-  with zero allocations. The full REST path sustains well above 120k RPS on a
-  laptop. Benchmarks run in CI on every PR with a `benchstat` diff.
-- **Drop-in.** A Gin middleware, a Go client SDK (HTTP + gRPC), and a
-  standalone binary. Pick the shape that fits your deployment.
-- **Observable.** Prometheus metrics on a private registry, OpenTelemetry
-  tracing (10% sampling), structured `slog` logging. `/healthz` and
-  `/readyz` for Kubernetes.
-- **Hardened.** 100% test coverage on `internal/algorithms` and
-  `internal/store` (enforced in CI), race detector green, `golangci-lint`
-  strict, panic recovery on both transports, constant-time API-key checks,
-  and invalid input is always rejected (never failed open).
+- **Atomic.** Each check is one critical section — a sharded mutex in memory,
+  a single Lua `EVAL` in Redis or Redis Cluster. CI verifies that concurrent
+  checks against a real Redis admit exactly the limit.
+- **Three algorithms.** Token bucket, sliding window (bucketed, or an O(1)
+  approximation), and an adaptive AIMD limiter (memory store only).
+- **Weighted checks.** A `cost` lets one call consume N units — rows in a bulk
+  write, tokens in an LLM request.
+- **Two transports, one behavior.** gRPC and REST, a Go SDK for both, and Gin /
+  `net/http` middleware.
+- **Operable.** Policies change at runtime through the admin API or a config
+  reload (SIGHUP, or polling for Kubernetes ConfigMaps); single keys can be
+  reset; shutdown drains before closing. Prometheus metrics, OpenTelemetry
+  traces, structured logs.
+- **Safe defaults.** Invalid input is rejected, never failed open; API keys are
+  compared in constant time; key and body sizes are capped; operators can
+  forbid client-chosen limits with `require_named_policies`.
 
 ## How it compares
 
@@ -99,18 +86,6 @@ correct, fast option you can run yourself:
 
 > Cells for third-party options are intentionally conservative ("varies")
 > because each project differs; check the upstream docs before you commit.
-
-## Highlights
-
-- 🚪 **Three real algorithms** — token bucket, sliding window (exact + approximate ring), and adaptive AIMD, all on BigInt nanoseconds with lazy refill.
-- 🧱 **Three stores** — in-process memory (sharded mutex), single-node Redis, and Redis Cluster, all behind one `Store.Check` contract.
-- 🛰️ **Two transports** — gRPC (`CheckRateLimit`) and REST (`/v1/check`), plus a thread-safe admin API for policy CRUD at runtime.
-- 🔌 **Drop-in middleware** — `GinMiddleware` and `StdlibMiddleware`, plus a Go client SDK (HTTP + gRPC, with API-key and TLS options).
-- ⚖️ **Weighted checks** — an optional `cost` lets one check consume N units (bulk writes, batch jobs, LLM tokens).
-- 🛠️ **Operator controls** — runtime policy CRUD, per-key state reset (`POST /v1/admin/keys/reset`), and `require_named_policies` so clients cannot pick their own limits.
-- 📊 **Observable by default** — Prometheus `/metrics`, OpenTelemetry traces, structured `slog` logs, `X-RateLimit-*` headers on every response.
-- 🐳 **One-command deploys** — multi-arch distroless GHCR image, Kubernetes manifests, docker-compose with Redis + Prometheus.
-- 🧪 **Verified in CI** — race detector, 100% coverage on core packages, `golangci-lint` strict, per-PR `benchstat` diffs.
 
 ## Architecture at a glance
 
@@ -297,10 +272,10 @@ Requirements: Go 1.26+, `protoc` 25.1 (only if you change the `.proto`;
 `make proto` installs the pinned `protoc-gen-go` / `protoc-gen-go-grpc`),
 `golangci-lint` v2 (the Makefile installs it if missing).
 
-## Non-negotiable standards
+## Quality gates
 
-These are enforced in CI and a PR cannot merge without them. See
-[`CONTRIBUTING.md`](CONTRIBUTING.md) for the full list.
+Enforced in CI on every pull request (details in
+[`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
 - 100% test coverage on `internal/algorithms` and `internal/store`.
 - `go test -race ./...` green.
@@ -354,9 +329,6 @@ Pull requests are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first
 privately per [`SECURITY.md`](SECURITY.md). For design questions and ideas,
 use [GitHub Discussions](https://github.com/Abolfazlrwm/rategate/discussions).
 
-If RateGate is useful to you, please ⭐ the repo — it helps others find it and
-tells us where to invest next.
-
 ## Built with
 
 [Go](https://go.dev/) · [Gin](https://gin-gonic.com/) · [go-redis](https://github.com/redis/go-redis) ·
@@ -367,7 +339,3 @@ tells us where to invest next.
 ## License
 
 [Apache-2.0](LICENSE). Copyright 2025 Abolfazlrwm and the RateGate contributors.
-
----
-
-<sub>Suggested GitHub topics: <code>go</code> · <code>rate-limiter</code> · <code>rate-limiting</code> · <code>token-bucket</code> · <code>sliding-window</code> · <code>aimd</code> · <code>distributed</code> · <code>redis</code> · <code>grpc</code> · <code>middleware</code> · <code>gateway</code> · <code>rate-limit</code></sub>

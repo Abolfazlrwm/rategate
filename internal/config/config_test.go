@@ -156,9 +156,8 @@ func TestConfig_EnvKeyReplacer(t *testing.T) {
 }
 
 // TestConfig_ExampleFileLoadsAndValidates is a regression guard: the shipped
-// config.example.yaml must parse and pass Validate, and must exercise the
-// Phase 2 additions (an adaptive policy and a seeded cluster section) so a
-// future edit that breaks the example is caught here.
+// config.example.yaml must parse and pass Validate, including its adaptive
+// policy and cluster section.
 func TestConfig_ExampleFileLoadsAndValidates(t *testing.T) {
 	v := New()
 	v.SetConfigFile("../../config.example.yaml")

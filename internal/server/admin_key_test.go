@@ -61,7 +61,7 @@ func TestAdmin_RESTSeparateAdminKey(t *testing.T) {
 
 // TestAdmin_RESTAdminFallsBackToClientKey covers the backward-compatible
 // path: when only server.api_key is set (no admin_api_key), admin routes
-// accept the shared client key, matching Phase 2 behavior.
+// accept the shared client key.
 func TestAdmin_RESTAdminFallsBackToClientKey(t *testing.T) {
 	core, rest := newTestServer(t)
 	core.cfg.Server.APIKey = "shared-secret"

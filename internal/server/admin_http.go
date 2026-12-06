@@ -63,7 +63,7 @@ func (j policyJSON) toConfig() config.PolicyConfig {
 // registerAdminRoutes wires the /v1/admin/policies CRUD endpoints onto the
 // given engine. The group is gated by the admin API key when one is configured
 // (server.admin_api_key); otherwise it falls back to the shared client API
-// key, preserving Phase 2 behavior. It is called from HTTPServer.Engine().
+// key. It is called from HTTPServer.Engine().
 func (h *HTTPServer) registerAdminRoutes(r *gin.Engine) {
 	adminKey := h.core.cfg.Server.AdminAPIKey
 	if adminKey == "" {

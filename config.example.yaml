@@ -11,10 +11,8 @@ server:
   # api_key: "change-me"        # uncomment to require x-api-key on /v1/check
   #                             # and gRPC CheckRateLimit. Empty disables auth.
   # admin_api_key: "admin-me"   # separate credential for /v1/admin/* and the
-  #                             # gRPC AdminService. Empty falls back to api_key
-  #                             # (so a deployment with only api_key keeps its
-  #                             # Phase 2 behavior). A distinct admin key is
-  #                             # strongly recommended in production.
+  #                             # gRPC AdminService. Empty falls back to api_key.
+  #                             # A distinct admin key is strongly recommended.
   read_timeout: 5s
   write_timeout: 5s
   idle_timeout: 60s           # idle keep-alive REST connections are closed after this
@@ -86,7 +84,7 @@ policies:
     limit: 200             # steady-state floor
     window: 10s            # AIMD sampling window
 
-# Runtime policy management (Phase 2): policies can also be created, updated,
+# Runtime policy management: policies can also be created, updated,
 # and deleted at runtime via the REST admin API without restarting:
 #   POST   /v1/admin/policies
 #   GET    /v1/admin/policies
