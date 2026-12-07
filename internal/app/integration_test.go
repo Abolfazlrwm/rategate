@@ -3,6 +3,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"net/http"
 	"os"
 	"strings"
@@ -35,12 +36,15 @@ func TestIntegration_ServerOnRealRedis(t *testing.T) {
 // through a real Redis and, separately, a real Redis Cluster (where Pub/Sub
 // messages are broadcast across nodes).
 func TestIntegration_SharedPoliciesOnRealRedis(t *testing.T) {
+	// This scenario mutates a whole policy set. Isolate it even when several
+	// test runs share the same Redis or Cluster.
+	prefix := "rategate-it-shared-" + rand.Text()
 	cases := map[string]string{}
 	if addr := os.Getenv("RATEGATE_TEST_REDIS_ADDR"); addr != "" {
-		cases["redis"] = "redis: {addr: \"" + addr + "\", prefix: \"rategate-it-shared-" + t.Name() + "\"}\n"
+		cases["redis"] = "redis: {addr: \"" + addr + "\", prefix: \"" + prefix + "\"}\n"
 	}
 	if addrs := os.Getenv("RATEGATE_TEST_REDIS_CLUSTER_ADDRS"); addrs != "" {
-		cases["redis-cluster"] = "cluster: {addrs: [\"" + strings.ReplaceAll(addrs, ",", "\",\"") + "\"], prefix: \"rategate-it-shared-" + t.Name() + "\"}\n"
+		cases["redis-cluster"] = "cluster: {addrs: [\"" + strings.ReplaceAll(addrs, ",", "\",\"") + "\"], prefix: \"" + prefix + "\"}\n"
 	}
 	if len(cases) == 0 {
 		t.Skip("no real Redis configured")
@@ -61,6 +65,17 @@ func TestIntegration_SharedPoliciesOnRealRedis(t *testing.T) {
 				t.Fatalf("create: %d", got)
 			}
 			waitFor(t, func() bool { return check(t, b, `{"key":"k","limit_name":"`+name+`"}`) == http.StatusOK })
+
+			for _, policy := range []string{name, "alpha"} {
+				if err := a.core.DeletePolicy(t.Context(), policy); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fresh, _ := newApp(t, body)
+			start(t, fresh)
+			if got := check(t, fresh, `{"key":"k","limit_name":"alpha"}`); got != http.StatusBadRequest {
+				t.Fatalf("new replica should not restore the deleted file policy: status %d", got)
+			}
 		})
 	}
 }
