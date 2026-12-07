@@ -47,6 +47,9 @@ type record struct {
 }
 
 func encode(p config.PolicyConfig) (string, error) {
+	if p.Name == "" {
+		return "", errors.New("policy name is required")
+	}
 	b, err := json.Marshal(record{
 		Name:            p.Name,
 		Algorithm:       p.Algorithm,
@@ -85,6 +88,9 @@ func (s *Redis) Load(ctx context.Context) (policies map[string]config.PolicyConf
 	policies = make(map[string]config.PolicyConfig, len(all))
 	invalid = map[string]error{}
 	for field, raw := range all {
+		if field == "" { // initialization marker, not a policy
+			continue
+		}
 		p, err := decode(field, raw)
 		if err != nil {
 			invalid[field] = err
@@ -137,10 +143,23 @@ func (s *Redis) Update(ctx context.Context, p config.PolicyConfig) error {
 	return nil
 }
 
+// Redis removes a hash when its last field is deleted. Retain a marker in
+// that case so Seed can distinguish an intentionally empty set from first
+// startup. The empty field name cannot collide with a valid policy name.
+// The marker and deletion use one key and are atomic on Redis Cluster too.
+var deleteScript = redis.NewScript(`
+if ARGV[1] == '' then return 0 end
+local deleted = redis.call('HDEL', KEYS[1], ARGV[1])
+if deleted == 1 and redis.call('EXISTS', KEYS[1]) == 0 then
+  redis.call('HSET', KEYS[1], '', '1')
+end
+return deleted
+`)
+
 // Delete removes a policy, failing with admin.ErrPolicyNotFound if there is
 // none.
 func (s *Redis) Delete(ctx context.Context, name string) error {
-	n, err := s.rdb.HDel(ctx, s.key, name).Result()
+	n, err := deleteScript.Run(ctx, s.rdb, []string{s.key}, name).Int()
 	if err != nil {
 		return fmt.Errorf("delete policy: %w", err)
 	}

@@ -37,7 +37,9 @@ func NewLoader(path string, override func(*Config)) *Loader {
 func (l *Loader) Load() (*Config, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return load(l.v, l.override)
+	// Defaults are valid when the initial search finds no file. An explicit
+	// path, or a file selected by a previous load, must remain readable.
+	return load(l.v, l.override, l.v.ConfigFileUsed() == "")
 }
 
 // File returns the config file in use, or "" when running on defaults and

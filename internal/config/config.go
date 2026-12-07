@@ -425,15 +425,15 @@ func New() *viper.Viper {
 // It is an error only if a config file is present but unreadable; a missing
 // config file is fine (defaults + env apply).
 func Load(v *viper.Viper) (*Config, error) {
-	return load(v, nil)
+	return load(v, nil, true)
 }
 
 // load reads v, applies override (if any) and validates the result. Overrides
 // are applied before validation so that flag values are checked too.
-func load(v *viper.Viper, override func(*Config)) (*Config, error) {
+func load(v *viper.Viper, override func(*Config), allowMissing bool) (*Config, error) {
 	if err := v.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
-		if !errors.As(err, &notFound) && !errors.Is(err, fs.ErrNotExist) {
+		if !allowMissing || (!errors.As(err, &notFound) && !errors.Is(err, fs.ErrNotExist)) {
 			return nil, fmt.Errorf("read config: %w", err)
 		}
 		// missing file is fine
