@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Deleting the last shared policy no longer lets a restarting replica restore
+  deleted policies from its config file. Existing Redis namespaces need no
+  migration. A deletion made before this fix that left no Redis key cannot
+  be distinguished retroactively from a new namespace.
+- If Redis was offline at startup, the next synchronization now retries the
+  conditional seed before replacing the in-memory policy cache.
+- `--config` now requires the specified file to exist, including when used
+  with `--validate`. Starting without `--config` still supports env-only
+  configuration.
+
 ### Planned (Phase 3)
 - Per-tenant quotas with serial enforcement (multi-tenancy).
 - gRPC streaming for live rate-limit decision observation.
