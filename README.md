@@ -33,8 +33,11 @@
   </a>
 </p>
 
-> **Performance:** 120k+ RPS on a single laptop with p99 < 5 ms (in-memory
-> token bucket). Methodology and the full table: [docs/benchmarks.md](docs/benchmarks.md).
+> **How to read the benchmarks:** the 120k+ RPS figure with p99 below 5 ms
+> describes the in-process, in-memory token-bucket path on an eight-core laptop.
+> It is not an HTTP or Redis throughput guarantee. The separate loopback HTTP
+> test includes transport overhead. [Conditions and limits](docs/benchmarks.md) ·
+> [Benchmark source](internal/server/bench_test.go)
 
 ## Contents
 
