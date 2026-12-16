@@ -33,8 +33,9 @@
   </a>
 </p>
 
-> **Performance:** 120k+ RPS on a single laptop with p99 < 5 ms (in-memory
-> token bucket). Methodology and the full table: [docs/benchmarks.md](docs/benchmarks.md).
+> **Which number applies to your setup?** The [recorded results](benchmarks/latest.txt)
+> measure limiter algorithms in memory, not HTTP requests. For a client round trip,
+> use the [loopback test](docs/benchmarks.md#end-to-end-against-a-live-server).
 
 ## Contents
 
@@ -115,20 +116,21 @@ metrics, OpenTelemetry traces, and structured logs. Full design in
 
 ## Benchmark snapshot
 
-Algorithm micro-benchmarks (`go test -bench=. ./internal/algorithms/`), 2 vCPU
-sandbox, Go 1.26.0. Full table + reproduction in [docs/benchmarks.md](docs/benchmarks.md).
+[Recorded algorithm run](benchmarks/latest.txt) · Linux/amd64 · Intel Xeon · two Go execution slots.
+Lower `ns/op` means less time per operation. These results exclude the HTTP layer and Redis.
 
-| Benchmark | ns/op | allocs/op | RPS/core |
+| Benchmark | ns/op | B/op | allocs/op |
 | --- | ---: | ---: | ---: |
-| TokenBucket (single key, contended) | 40 | 0 | ~25M |
-| TokenBucket (parallel) | 60 | 0 | ~17M |
-| SlidingWindow (parallel, exact) | 176 | 0 | ~5.7M |
-| SlidingWindow (parallel, approximate) | 67 | 0 | ~15M |
-| **REST end-to-end** (`BenchmarkHTTPServer_CheckParallel`) | **11,546** | 48 | **~87k** |
+| `TokenBucket_CheckSingleKey` | 40.47 | 0 | 0 |
+| `TokenBucket_CheckParallel` | 53.84 | 0 | 0 |
+| `SlidingWindow_CheckParallel` | 175.4 | 0 | 0 |
+| `SlidingWindow_ApproxCheckParallel` | 60.57 | 0 | 0 |
 
-On an 8-core laptop the REST path scales to **120k+ RPS** with **p99 < 5ms**
-for the in-memory token bucket. Redis-backed numbers are network-bound; on
-loopback Redis the same workload holds p99 < 5ms.
+[All seven measurements and reproduction steps](docs/benchmarks.md) ·
+[HTTP handler and loopback tests](internal/server/bench_test.go)
+
+A load generator's requested rate is **not** measured throughput. Compare
+achieved RPS, errors and latency under the same workload and storage backend.
 
 ## Quickstart
 
