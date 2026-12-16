@@ -1,91 +1,74 @@
 # Benchmarks
 
-RateGate ships two classes of benchmark:
+Choose the path you want to measure before comparing numbers.
 
-1. **Algorithm micro-benchmarks** (`internal/algorithms/bench_test.go`) —
-   measure the pure rate-limit logic with zero transport overhead. These are
-   the deterministic, reproducible numbers.
+| Question | Test | What it includes |
+| --- | --- | --- |
+| What does a limiter operation cost? | [Algorithm benchmarks](../internal/algorithms/bench_test.go) | Algorithm and in-memory state, no HTTP |
+| What does the handler add? | `BenchmarkHTTPServer_CheckParallel` | Gin, middleware, JSON, limiter and the memory store, no socket |
+| What does a local client see? | `TestEndToEnd_RPS` | The HTTP client, TCP loopback and the server, with the memory store |
 
-2. **End-to-end transport benchmarks** (`internal/server/bench_test.go`) —
-   measure the full REST path (Gin + middleware + JSON + core + memory store).
+The last two live in [the server benchmark file](../internal/server/bench_test.go).
+None of these runs measures Redis or a production network.
 
 ## How to run
 
-```bash
-make bench            # algorithm + store micro-benchmarks
-go test -bench=. -benchmem ./internal/server/   # full REST path
-./bin/rategate-bench --target http://localhost:8080 --duration 30s --concurrency 256
-```
+Run from the repository root. The first command prints the algorithm results
+without replacing the checked-in snapshot. The second skips normal tests;
+the third runs the loopback test once without using the test cache.
 
-The `bench` CI workflow posts a `benchstat` diff on every PR; a regression of
->10% on any benchmark blocks merge pending review.
+```bash
+go test -run '^$' -bench=. -benchmem ./internal/algorithms/
+go test -run '^$' -bench '^BenchmarkHTTPServer_CheckParallel$' -benchmem ./internal/server/
+go test -run '^TestEndToEnd_RPS$' -count=1 -v ./internal/server/
+```
 
 ## Algorithm micro-benchmarks
 
-Measured on: Intel Xeon (2 vCPU sandbox), Go 1.26.0, linux/amd64. Run with
-`go test -bench=. -benchmem ./internal/algorithms/`.
+[Raw output](../benchmarks/latest.txt) from Linux/amd64 on an Intel Xeon.
+The `-2` suffix records `GOMAXPROCS=2`, not the physical core count. In
+parallel benchmarks, `ns/op` is elapsed time divided by completed operations
+across workers. It is neither per-core throughput nor a latency percentile.
 
-| Benchmark | ns/op | B/op | allocs/op | RPS/core (approx) |
-| --- | ---: | ---: | ---: | ---: |
-| `TokenBucket_CheckSingleKey` | 40 | 0 | 0 | ~25,000,000 |
-| `TokenBucket_CheckDistinctKeys` | 532 | 123 | 3 | ~1,900,000 |
-| `TokenBucket_CheckParallel` | 60 | 0 | 0 | ~16,700,000 (parallel) |
-| `SlidingWindow_CheckSingleKey` | 153 | 0 | 0 | ~6,500,000 |
-| `SlidingWindow_CheckDistinctKeys` | 1,554 | 2,243 | 4 | ~640,000 |
-| `SlidingWindow_CheckParallel` | 176 | 0 | 0 | ~5,700,000 (parallel) |
-| `SlidingWindow_ApproxCheckParallel` | 67 | 0 | 0 | ~14,900,000 (parallel) |
+| Benchmark | ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `TokenBucket_CheckSingleKey` | 40.47 | 0 | 0 |
+| `TokenBucket_CheckDistinctKeys` | 619.7 | 128 | 3 |
+| `TokenBucket_CheckParallel` | 53.84 | 0 | 0 |
+| `SlidingWindow_CheckSingleKey` | 153.5 | 0 | 0 |
+| `SlidingWindow_CheckDistinctKeys` | 1971 | 2242 | 4 |
+| `SlidingWindow_CheckParallel` | 175.4 | 0 | 0 |
+| `SlidingWindow_ApproxCheckParallel` | 60.57 | 0 | 0 |
 
-The adaptive limiter (Phase 2) is not in the micro-bench suite; its per-Check
-cost is comparable to the sliding-window exact counter (a windowed counter
-plus an occasional AIMD update on window close) — same sharded-mutex,
-zero-allocation hot path.
-
-Notes:
-- `SingleKey` is the contended worst case (all ops on one shard).
-- `DistinctKeys` exercises the map growth path and includes allocation.
-- `Parallel` runs across `GOMAXPROCS` workers.
-- The token bucket's lazy-refill design keeps the hot path allocation-free
-  (0 allocs/op).
+`SingleKey` reuses one key. `DistinctKeys` includes map growth and allocations.
+`Parallel` shares work across goroutines. Compare like with like on the same
+machine, Go version and execution settings.
 
 ## End-to-end REST benchmark
 
-`BenchmarkHTTPServer_CheckParallel` — full Gin + middleware + JSON + core +
-memory store, `httptest.NewRecorder`.
-
-| Metric | Value |
-| --- | ---: |
-| ns/op | ~11,546 |
-| B/op | ~8,199 |
-| allocs/op | ~48 |
-| Throughput (per core) | ~87,000 RPS |
+`BenchmarkHTTPServer_CheckParallel` exercises the REST **handler** in-process.
+It calls `ServeHTTP` with `httptest.NewRequest` and `httptest.NewRecorder`.
+The response never crosses a socket. The output reports time and allocations
+per operation, not a distribution of client latencies.
 
 ## End-to-end against a live server
 
-`TestEndToEnd_RPS` drives a real `httptest.Server` for 2s at concurrency 64.
-The achieved RPS is runner-dependent; the test asserts only a CPU-scaled
-sanity floor (`500/cpu`) so it catches a melted transport without flaking on
-small or throttled runners. On a 2-vCPU sandbox it sustains ~2k RPS; on a
-typical 8-core laptop it is an order of magnitude higher.
-
-The lower number (vs the in-process `httptest.NewRecorder` bench) is the
-cost of the real TCP loopback + HTTP client transport.
+`TestEndToEnd_RPS` starts an `httptest.Server`, drives it with 64 concurrent
+workers for two seconds, and counts HTTP 200 responses. The log reports
+achieved requests per second. The CPU-scaled assertion is a regression
+check, not a performance guarantee. The test is skipped in short mode.
 
 ## Headline numbers for README
 
-On a typical 8-core laptop (M-class or x86) the algorithm micro-benchmarks
-scale near-linearly with cores, and the in-process REST path sustains well
-above **120,000 RPS** with **p99 < 5ms** for the in-memory token bucket —
-the headline target. Redis-backed numbers are network-bound; on loopback
-Redis the same workload sustains ~120k RPS with p99 < 5ms.
+The previous 120,000 RPS and sub-5 ms p99 headline is not established by
+the [recorded algorithm run](../benchmarks/latest.txt). The README quotes
+only values that can be traced to that output.
 
-Reproduce on your own hardware with:
-
-```bash
-make build
-./bin/rategate-server --store=memory &
-./bin/rategate-bench --target http://localhost:8080 \
-    --duration 30s --concurrency 256 --rps 120000 --keys 10000
-```
+For a separate HTTP workload, the [benchmark client](../cmd/rategate-bench/main.go)
+distinguishes a **requested** rate from achieved RPS. Record the storage
+backend, host, duration, concurrency and key count alongside the allowed,
+denied and error counts and measured p99. Do not report a target rate as
+successful requests per second.
 
 ## Memory footprint
 
