@@ -17,6 +17,7 @@ import (
 // internal/policystore). When one is attached, admin mutations are written to
 // it and the local registry becomes a cache refreshed by SyncPolicies.
 type SharedPolicies interface {
+	Seed(ctx context.Context, policies []config.PolicyConfig) (bool, error)
 	Load(ctx context.Context) (map[string]config.PolicyConfig, map[string]error, error)
 	Create(ctx context.Context, p config.PolicyConfig) error
 	Update(ctx context.Context, p config.PolicyConfig) error
@@ -24,8 +25,9 @@ type SharedPolicies interface {
 }
 
 type sharedState struct {
-	store SharedPolicies
-	mu    sync.Mutex // serializes Load+Replace so the newest load wins
+	store       SharedPolicies
+	mu          sync.Mutex // serializes initialization and cache replacement
+	initialized bool       // Seed completed (or another replica already initialized the store)
 }
 
 // UseSharedPolicies attaches a shared policy store. Call it before serving.
@@ -84,6 +86,9 @@ func (s *Server) mutate(ctx context.Context, name string, p *config.PolicyConfig
 			return err
 		}
 	}
+	if err := s.initializePolicyStore(ctx); err != nil {
+		return err
+	}
 	if err := shared(); err != nil {
 		var exists admin.ErrPolicyExists
 		var missing admin.ErrPolicyNotFound
@@ -101,12 +106,36 @@ func (s *Server) mutate(ctx context.Context, name string, p *config.PolicyConfig
 	return nil
 }
 
+// initializePolicyStore runs before the first read or mutation. If Redis is
+// unavailable, leave initialization pending: a later sync must retry before
+// it can replace the file policies with an empty snapshot.
+func (s *Server) initializePolicyStore(ctx context.Context) error {
+	s.shared.mu.Lock()
+	defer s.shared.mu.Unlock()
+	if s.shared.initialized {
+		return nil
+	}
+	seeded, err := s.shared.store.Seed(ctx, s.cfg.Policies)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStoreFailure, err)
+	}
+	s.shared.initialized = true
+	if seeded {
+		s.logger.Info("seeded shared policy store", "policies", len(s.cfg.Policies))
+	}
+	return nil
+}
+
 // SyncPolicies replaces the local cache with the shared store's contents.
 // Stored entries that are invalid for this instance (malformed, or using an
 // algorithm the backend lacks) are skipped and logged, not fatal.
 func (s *Server) SyncPolicies(ctx context.Context) error {
 	if s.shared == nil {
 		return nil
+	}
+	if err := s.initializePolicyStore(ctx); err != nil {
+		s.recordPolicySync("error")
+		return err
 	}
 	s.shared.mu.Lock()
 	defer s.shared.mu.Unlock()

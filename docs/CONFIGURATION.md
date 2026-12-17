@@ -255,13 +255,19 @@ notification only delays convergence. Consequences:
 
 - The policies in the config file **seed an empty store once** (the first
   instance to start wins). After that the store is authoritative: restarts
-  and file reloads do not overwrite admin API changes.
+  and file reloads do not overwrite admin API changes. Deleting the final
+  policy leaves the shared set intentionally empty, even across restarts.
+  This guarantee requires Redis to retain its data; it does not survive
+  eviction, a database flush, or loss of the Redis volume.
 - `GET /v1/admin/policies` on any instance reflects a change within
   milliseconds of the notification.
 - A stored policy this instance cannot run (malformed, or `adaptive` on Redis)
   is skipped and logged; the rest still load.
-- If Redis is unreachable at startup, the instance serves the file's policies
-  until the first successful sync. Admin writes fail with 503.
+- If Redis is unreachable at startup, the instance keeps the file policies
+  in its cache and rejects admin writes with 503 while Redis is unavailable.
+  On recovery it retries initialization before reading or mutating the
+  shared set: a fresh store is seeded; existing admin edits are preserved.
+  Rate-limit checks still need the Redis backend (see `store.fail_open`).
 - `rategate_policy_syncs_total{result="success"|"partial"|"error"}` counts
   refreshes; `partial` means some stored entries were skipped.
 
@@ -288,6 +294,11 @@ to other sections are logged as needing a restart. Outcomes are counted in
 rategate-server --validate --config rategate.yaml
 # configuration OK: file=rategate.yaml backend=redis policies=4
 ```
+
+When `--config` names a file, that file must exist and be readable, both at
+startup and on reload. Without `--config`, the initial search may find no
+file and use defaults plus environment variables. A failed reload keeps the
+last accepted policy set.
 
 `--validate` applies flags and environment exactly like a real start and exits
 non-zero with the reason if anything is invalid — useful in CI before a

@@ -308,13 +308,6 @@ func (a *App) attachSharedPolicies(ctx context.Context) error {
 	a.sharedPolicies = policystore.NewRedis(client, rs.KeyPrefix())
 	a.core.UseSharedPolicies(a.sharedPolicies)
 
-	seeded, err := a.sharedPolicies.Seed(ctx, a.cfg.Policies)
-	switch {
-	case err != nil:
-		a.logger.Warn("could not seed the shared policy store", "error", err)
-	case seeded:
-		a.logger.Info("seeded the shared policy store from the config file", "policies", len(a.cfg.Policies))
-	}
 	if err := a.core.SyncPolicies(ctx); err != nil {
 		a.logger.Warn("shared policy store unreachable; serving file policies until it is", "error", err)
 	}

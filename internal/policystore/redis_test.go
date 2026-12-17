@@ -168,3 +168,35 @@ func TestRedis_BackendErrors(t *testing.T) {
 		t.Fatal("Watch on a closed client must fail")
 	}
 }
+
+// A fresh instance cannot distinguish a never-used Redis key from a hash
+// removed by Redis after its last field was deleted. Preserve that distinction.
+func TestRedis_DeletedLastPolicySurvivesRestart(t *testing.T) {
+	s, _, client := newStore(t)
+	ctx := t.Context()
+	if _, err := s.Seed(ctx, []config.PolicyConfig{tb}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, tb.Name); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewRedis(client, "test")
+	if seeded, err := restarted.Seed(ctx, []config.PolicyConfig{tb}); err != nil || seeded {
+		t.Fatalf("restart must not restore a deleted policy: seeded=%v err=%v", seeded, err)
+	}
+	var missing admin.ErrPolicyNotFound
+	if err := restarted.Delete(ctx, ""); !errors.As(err, &missing) {
+		t.Fatalf("empty name is not a policy: %v", err)
+	}
+	got, invalid, err := restarted.Load(ctx)
+	if err != nil || len(got) != 0 || len(invalid) != 0 {
+		t.Fatalf("want a clean empty set: got=%v invalid=%v err=%v", got, invalid, err)
+	}
+	if err := restarted.Create(ctx, sw); err != nil {
+		t.Fatal(err)
+	}
+	got, invalid, err = restarted.Load(ctx)
+	if err != nil || len(invalid) != 0 || len(got) != 1 || got[sw.Name] != sw {
+		t.Fatalf("create after empty: got=%v invalid=%v err=%v", got, invalid, err)
+	}
+}

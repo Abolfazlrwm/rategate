@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,5 +65,25 @@ func TestLoader_Fingerprint(t *testing.T) {
 	}
 	if fp, err := none.Fingerprint(); err != nil || fp != nil {
 		t.Fatalf("no file: fp=%v err=%v", fp, err)
+	}
+}
+
+func TestLoader_ExplicitConfigMustExist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rategate.yaml")
+	l := NewLoader(path, nil)
+	if _, err := l.Load(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("explicit missing path: want file-not-found error, got %v", err)
+	}
+	if err := os.WriteFile(path, []byte("store: {backend: memory}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Load(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reload after removal: want file-not-found error, got %v", err)
 	}
 }

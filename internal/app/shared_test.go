@@ -92,3 +92,21 @@ func TestApp_SharedStoreUnreachableAtStartup(t *testing.T) {
 		t.Fatal("must fall back to the file policies")
 	}
 }
+
+func TestApp_SeedsOnceAfterStartupOutage(t *testing.T) {
+	mr := miniredis.RunT(t)
+	body := strings.Replace(sharedConfig(mr.Addr()), "resync_interval: 1h", "resync_interval: 25ms", 1)
+	mr.Close()
+	a, _ := newApp(t, body)
+	if _, ok := a.core.Policies().Get("alpha"); !ok {
+		t.Fatal("expected the file policy while Redis was unavailable")
+	}
+	if err := mr.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	start(t, a)
+	waitFor(t, func() bool { return mr.HGet("shared:policies", "alpha") != "" })
+	if got := check(t, a, `{"key":"recovered","limit_name":"alpha"}`); got != http.StatusOK {
+		t.Fatalf("file policy not usable after recovery: HTTP %d", got)
+	}
+}
